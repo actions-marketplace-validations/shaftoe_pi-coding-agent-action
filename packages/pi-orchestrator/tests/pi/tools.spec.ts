@@ -111,6 +111,7 @@ describe('extFactory', () => {
   let createReviewTool: TestTool;
   let getCIStatusTool: TestTool;
   let getWorkflowRunLogsTool: TestTool;
+  let summarizeTextTool: TestTool;
 
   beforeEach(() => {
     tools = captureRegisteredTools();
@@ -121,10 +122,32 @@ describe('extFactory', () => {
     createReviewTool = getToolByName(tools, 'create_pull_request_review')!;
     getCIStatusTool = getToolByName(tools, 'get_ci_status')!;
     getWorkflowRunLogsTool = getToolByName(tools, 'get_workflow_run_logs')!;
+    summarizeTextTool = getToolByName(tools, 'summarize_text')!;
   });
 
-  test('registers seven tools', () => {
-    expect(tools.length).toBe(7);
+  test('registers ten tools', () => {
+    expect(tools.length).toBe(10);
+  });
+
+  test('registers parse_actions_url with a URL-only strict schema and guidance', () => {
+    const tool = getToolByName(tools, 'parse_actions_url')!;
+    expect(tool).toBeDefined();
+    expect(tool.label).toBe('Parse Actions URL');
+    expect(Object.keys(tool.parameters.properties)).toEqual(['url']);
+    expect(tool.parameters.properties.url?.type).toBe('string');
+    expectStrictTool(tool);
+    expect(tool.description).toContain('No network requests');
+    expect(tool.promptSnippet.length).toBeGreaterThan(0);
+    expect(tool.promptGuidelines.join(' ')).toContain('get_workflow_run_logs');
+  });
+
+  test('registers a tool named diagnose_ci_failure', () => {
+    expect(tools.find(tool => tool.name === 'diagnose_ci_failure')).toBeDefined();
+  });
+
+  test('registers a tool named summarize_text', () => {
+    expect(summarizeTextTool).toBeDefined();
+    expect(summarizeTextTool.name).toBe('summarize_text');
   });
 
   test('registers a tool named create_pull_request', () => {
@@ -540,9 +563,18 @@ describe('extFactory', () => {
       expect(params.required).toContain('run_id');
     });
 
-    test('parameters - owner, repo, max_bytes are required-but-nullable', () => {
+    test('parameters - run_id and job_id require positive integers', () => {
+      const params = getWorkflowRunLogsTool.parameters;
+      expect(params.properties.run_id).toMatchObject({ type: 'integer', minimum: 1 });
+      expect(params.properties.job_id).toMatchObject({
+        anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }],
+      });
+    });
+
+    test('parameters - owner, repo, job_id, max_bytes are required-but-nullable', () => {
       expectRequiredNullable(getWorkflowRunLogsTool, 'owner');
       expectRequiredNullable(getWorkflowRunLogsTool, 'repo');
+      expectRequiredNullable(getWorkflowRunLogsTool, 'job_id');
       expectRequiredNullable(getWorkflowRunLogsTool, 'max_bytes');
     });
 

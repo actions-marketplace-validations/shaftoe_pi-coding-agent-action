@@ -6,7 +6,9 @@
  */
 
 import type { Temporal } from '@js-temporal/polyfill';
+import type { CacheWarmingMode, McpServerConfig } from '@earendil-works/pi-coding-agent';
 import type { CreateReactionType, PlatformProvider } from './platform';
+import type { OpengistExpiration } from './share/opengist';
 
 /**
  * Platform-neutral logging interface.
@@ -134,6 +136,17 @@ export interface SessionStats {
 export interface PromptResult {
   /** The text response from the agent */
   result: string;
+  /**
+   * Assistant text messages in order, with blank messages and failed
+   * auto-retry attempts (messages whose `stopReason` is `'error'`) filtered
+   * out.
+   *
+   * The last entry is the final output; preceding entries are intermediate
+   * narration the model emitted between tool calls. {@link result} holds
+   * all of them concatenated without separators, so this array is the only
+   * structured view of the message boundaries.
+   */
+  messages: string[];
   /** Session statistics including token usage, if available */
   sessionStats: SessionStats | undefined;
   /**
@@ -147,6 +160,16 @@ export interface PromptResult {
    * instead of posting a misleading success comment.
    */
   error: string | undefined;
+  /**
+   * Whether the run ended because it was aborted (e.g. a cancellation
+   * requested mid-run) rather than finishing normally.
+   *
+   * Sourced from the `aborted` flag on the SDK's `agent_settled` event
+   * (Pi SDK >= 1.1.0), so the orchestrator can tell a cancelled run from a
+   * finished one — a cancelled run may only have partial output and should
+   * not be reported as a success.
+   */
+  aborted: boolean;
 }
 
 /**
@@ -204,6 +227,31 @@ export interface ResourceLoaderConfig extends DiffConfig {
   systemPrompt?: string;
   /** Working directory. Defaults to `process.cwd()`. */
   cwd?: string;
+  /**
+   * Enable the built-in `codemode` tool: models run JavaScript that orchestrates
+   * tools (including MCP tools) in parallel and can reduce large results before
+   * they reach the model. Registered inactive unless enabled here or via MCP
+   * auto-enable. Defaults to `false`.
+   */
+  enableCodemode?: boolean;
+  /**
+   * Enable the built-in `tool_search` tool, which loads tools with `deferred`
+   * exposure (typically MCP servers) into the model's declarations on demand.
+   * Defaults to `false`.
+   */
+  enableToolSearch?: boolean;
+  /**
+   * MCP servers to register for the session, keyed by server name. Supplied via
+   * the extension API so it works without a trusted `mcp.json` on disk (the
+   * GitHub Action's usual case). Loading any servers also loads the codemode,
+   * tool search, and MCP extensions.
+   */
+  mcpServers?: Record<string, McpServerConfig>;
+  /**
+   * Whether connecting a `codemode`-exposure MCP server activates the codemode
+   * tool. Defaults to the SDK default (`true`).
+   */
+  mcpAutoEnableCodemode?: boolean;
 }
 
 /**
@@ -224,9 +272,32 @@ export interface PiConfig extends DiffConfig {
    */
   loadedTools?: string[];
   baseUrl?: string;
+  /** Enable the built-in `codemode` tool (parallel JS tool orchestration). */
+  enableCodemode?: boolean;
+  /** Enable the built-in `tool_search` tool (load `deferred`-exposure tools on demand). */
+  enableToolSearch?: boolean;
+  /** MCP servers to register for the session, keyed by server name. */
+  mcpServers?: Record<string, McpServerConfig>;
+  /** Whether `codemode`-exposure MCP servers auto-activate codemode. */
+  mcpAutoEnableCodemode?: boolean;
+  /**
+   * Whether to refresh the provider's model catalog from pi.dev at startup
+   * (after credential synchronisation) so models newer than the bundled SDK
+   * resolve. Defaults to `true`; set to `false` to skip the network round-trip
+   * and shorten boot time (the bundled model list is used instead).
+   */
+  refreshModelCatalog?: boolean;
   exportSessionHtml?: boolean;
   exportSessionJsonl?: boolean;
   autoCompaction?: boolean;
+  /**
+   * Prompt cache-warming mode (`"off"`, `"streaming"`, or `"idle"`).
+   *
+   * Keeps expensive prompt-cache prefixes alive during long tool runs
+   * (and, with `"idle"`, between prompts) using cost-aware one-token
+   * refreshes. `undefined` leaves the SDK default (`"streaming"`).
+   */
+  cacheWarming?: CacheWarmingMode;
   /**
    * Share the session like pi's `/share` command: upload the exported
    * HTML to a secret GitHub Gist and surface a pi.dev-style viewer link.
@@ -267,6 +338,13 @@ export interface PiConfig extends DiffConfig {
    * falls back to {@link githubToken} when unset, so a single token suffices.
    */
   shareGistToken?: string;
+  /**
+   * Time-to-live for shared Opengist gists (`'1hour' | '12hours' | '1day' |
+   * '7days' | '15days' | 'never'`). Defaults to `'7days'` when unset (or when
+   * the provider is `'github'`, which has no TTL support). Shared sessions are
+   * ephemeral CI artifacts, so they expire unless this is set to `'never'`.
+   */
+  shareGistExpiration?: OpengistExpiration;
   /** Override the default system prompt. */
   systemPrompt?: string;
   /** Working directory. Defaults to `process.cwd()`. */
@@ -279,6 +357,13 @@ export interface PiConfig extends DiffConfig {
    * tools (diff, thread, review, etc.) use this number.
    */
   prNumber?: number;
+  /**
+   * Fold intermediate assistant messages (all but the last) in the posted
+   * comment body under a collapsible `<details>` block, so only the final
+   * output renders expanded. Also applies to the `response` output, which
+   * carries the same body. Defaults to `false`.
+   */
+  collapseIntermediateOutput?: boolean;
 }
 
 /**
@@ -289,7 +374,7 @@ export interface CommentMetadata {
   actionVersion?: string;
   /** LLM provider (e.g., "anthropic", "openai") */
   provider?: string;
-  /** Model identifier (e.g., "claude-sonnet-4-5") */
+  /** Model identifier (e.g., "claude-sonnet-4-6") */
   model?: string;
   /** Thinking/reasoning level (e.g., "off", "low", "medium", "high") */
   thinkingLevel?: string;

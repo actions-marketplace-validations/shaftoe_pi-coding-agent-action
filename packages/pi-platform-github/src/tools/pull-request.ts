@@ -10,14 +10,22 @@
  */
 
 import { Temporal } from '@js-temporal/polyfill';
-import { BRANCH_PREFIX, MAX_TITLE_LENGTH } from '../constants';
+import { BRANCH_PREFIX, FORK_REMOTE_NAME, MAX_TITLE_LENGTH } from '../constants';
 import { getContextType } from '../context-utils';
 import {
   createLogger,
   getWorkspaceChangePaths,
   commitAndPushBranch,
   appendCoAuthoredBy,
+  isPushPermissionDenied,
+  errorMessage,
+  pushBranch,
+  ensureFork,
+  getAuthenticatedLogin,
+  resolveForkRemoteUrl,
+  waitForForkReady,
 } from '../git/index';
+import type { ForkInfo } from '../git/index';
 import type { GitHubModuleDeps, CreatePullRequestParams, CreatePullRequestDetails } from '../types';
 
 /**
@@ -360,8 +368,16 @@ export function buildCreateSuccessMessage(pr: GitHubPullRequestResult): string {
 /**
  * Build the structured result for a successful PR creation. Exported for
  * unit testing.
+ *
+ * @param pr - The created PR (number, URL, refs).
+ * @param fork - The fork the PR was opened from, when applicable. Recorded
+ *        in the details (`forkOwner`/`forkRepo`) so consumers can tell
+ *        fork-based PRs from same-repository ones.
  */
-export function buildCreateSuccessResult(pr: GitHubPullRequestResult): CreatePullRequestResult {
+export function buildCreateSuccessResult(
+  pr: GitHubPullRequestResult,
+  fork?: ForkInfo
+): CreatePullRequestResult {
   return {
     content: [{ type: 'text', text: buildCreateSuccessMessage(pr) }],
     details: {
@@ -371,6 +387,7 @@ export function buildCreateSuccessResult(pr: GitHubPullRequestResult): CreatePul
       baseBranch: pr.baseRef,
       dryRun: false,
       prCreated: true,
+      ...(fork ? { forkOwner: fork.owner, forkRepo: fork.repo } : {}),
     },
   };
 }
@@ -447,12 +464,15 @@ export function buildCreateFallbackMessage(
 /**
  * Build the structured result for a fallback (branch created, PR not opened).
  * Exported for unit testing.
+ *
+ * @param fork - The fork the branch was pushed to, when applicable.
  */
 export function buildCreateFallbackResult(
   message: string,
   headBranch: string,
   baseBranch: string,
-  compareUrl: string
+  compareUrl: string,
+  fork?: ForkInfo
 ): CreatePullRequestResult {
   return {
     content: [{ type: 'text', text: message }],
@@ -464,6 +484,7 @@ export function buildCreateFallbackResult(
       dryRun: false,
       prCreated: false,
       compareUrl,
+      ...(fork ? { forkOwner: fork.owner, forkRepo: fork.repo } : {}),
     },
   };
 }
@@ -475,20 +496,122 @@ export function buildCreateFallbackResult(
  * present the branch was created and pushed but the PR object could not be
  * opened (e.g. the token has push access but lacks `pull-requests: write`
  * on Forgejo). The caller should provide a compare-URL fallback in that case.
+ *
+ * `fork` echoes the fork the branch was pushed to (if any) so the caller can
+ * include it in the structured details.
  */
 interface PrepareBranchAndPRResult {
   /** The PR object when creation succeeded. */
   pr?: GitHubPullRequestResult;
   /** Error details when PR creation failed (branch was still created). */
   prError?: { status: number | undefined; message: string };
+  /** The fork the branch was pushed to, when the PR is fork-based. */
+  fork?: ForkInfo;
+}
+
+/**
+ * Resolve the fork to open the pull request from.
+ *
+ * Gets or creates the token owner's fork of the repository. A new fork is
+ * given a bounded wait to become ready before the caller pushes to it.
+ *
+ * @param deps - Module dependencies.
+ * @returns The fork to push to.
+ * @throws {Error} With an actionable message when the authenticated user
+ *         cannot be resolved or the fork cannot be created (e.g. the default
+ *         GITHUB_TOKEN authenticates as a bot that cannot own forks — a
+ *         personal access token is required for fork-based PRs).
+ */
+async function resolveForkForPR(deps: GitHubModuleDeps): Promise<ForkInfo> {
+  const log = createLogger(deps);
+  const login = await getAuthenticatedLogin(deps);
+  const fork = await ensureFork(deps, login);
+
+  if (fork.created) {
+    // GitHub creates forks asynchronously: the repository object (and the
+    // 202 response of `repos.createFork`) exists before its branches do, so
+    // an immediate push can race a half-created fork. Wait (bounded) for
+    // the default branch to become visible before pushing.
+    const defaultBranch = await determineBaseBranch(deps, undefined);
+    const ready = await waitForForkReady(deps, fork, defaultBranch);
+    if (!ready) {
+      log.warning(
+        `Fork "${fork.owner}/${fork.repo}" did not report a default branch in time — ` +
+          `attempting the push anyway.`
+      );
+    }
+  }
+
+  log.debug(`Opening the pull request from fork "${fork.owner}/${fork.repo}".`);
+  return fork;
+}
+
+/**
+ * Create the branch, commit the given paths, and push the branch to `origin`.
+ *
+ * When `origin` refuses the push for lack of permission, pushes the same
+ * branch to the token owner's fork (via the `pi-fork` remote, derived from
+ * the `origin` URL so it inherits the checkout's credentials) and returns
+ * that fork. Any other push error is re-thrown unchanged.
+ *
+ * @returns The fork the branch was pushed to, or `undefined` for `origin`.
+ */
+async function commitAndPushToOriginOrFork(
+  deps: GitHubModuleDeps,
+  head: string,
+  title: string,
+  paths: string[],
+  log: ReturnType<typeof createLogger>
+): Promise<ForkInfo | undefined> {
+  const workspace = deps.context.workspace;
+  log.debug(`Creating branch "${head}", committing, and pushing via git CLI...`);
+  let pushError: unknown;
+  try {
+    await commitAndPushBranch({
+      cwd: workspace,
+      branchName: head,
+      message: appendCoAuthoredBy(deps, title),
+      isNewBranch: true,
+      paths,
+      actor: deps.context.actor,
+      gitIdentityOptions: {
+        platformType: deps.platformType,
+        serverUrl: deps.context.serverUrl,
+      },
+      log,
+    });
+    log.debug(`Branch "${head}" created and pushed to origin/${head} successfully`);
+    return undefined;
+  } catch (error) {
+    if (!isPushPermissionDenied(error)) {
+      throw error;
+    }
+    pushError = error;
+  }
+
+  log.debug(`Push to origin was refused for lack of permission — pushing to a fork instead.`);
+  try {
+    const fork = await resolveForkForPR(deps);
+    const url = await resolveForkRemoteUrl(workspace, fork, deps.context.serverUrl);
+    await pushBranch(workspace, head, { name: FORK_REMOTE_NAME, url }, log);
+    log.debug(`Branch "${head}" pushed to ${FORK_REMOTE_NAME}/${head} successfully`);
+    return fork;
+  } catch (forkError) {
+    throw new Error(
+      `origin refused the push (${errorMessage(pushError)}); opening the pull request from a fork failed: ` +
+        `${errorMessage(forkError)}\nThe changes are committed on local branch "${head}".`
+    );
+  }
 }
 
 /**
  * Prepare the branch and commit via the `git` CLI, then attempt to open
  * a pull request.
  *
- * Wraps the sequence `hasLocalChanges → commitAndPushBranch (checkout -b, add,
- * commit, push) → createPullRequestOnGitHub` into a single step.
+ * Wraps the sequence `getWorkspaceChangePaths → commitAndPushToOriginOrFork
+ * → createPullRequestOnGitHub` into a single step. When the branch went to
+ * a fork, the PR head is the cross-repository `forkOwner:branch` form;
+ * otherwise it is the plain branch name.
  *
  * The git CLI operations and the `pulls.create` call are intentionally
  * separated: git push can succeed with push-only tokens, while `pulls.create`
@@ -535,27 +658,7 @@ async function prepareBranchAndCreatePR(
     );
   }
 
-  // Create a new branch from the current HEAD, commit all changes, and push.
-  //
-  // The commit message includes a Co-authored-by trailer when an actor is
-  // available. The branch name includes a timestamp so collisions are
-  // effectively impossible.
-  const commitMessage = appendCoAuthoredBy(deps, title);
-  log.debug(`Creating branch "${head}", committing, and pushing via git CLI...`);
-  await commitAndPushBranch({
-    cwd: workspace,
-    branchName: head,
-    message: commitMessage,
-    isNewBranch: true,
-    paths: [...changed, ...deleted],
-    actor: deps.context.actor,
-    gitIdentityOptions: {
-      platformType: deps.platformType,
-      serverUrl: deps.context.serverUrl,
-    },
-    log,
-  });
-  log.debug(`Branch "${head}" created and pushed successfully`);
+  const fork = await commitAndPushToOriginOrFork(deps, head, title, [...changed, ...deleted], log);
 
   // Open the PR — this can fail independently of branch creation (e.g.
   // the token has push access but lacks pull-requests: write on Forgejo).
@@ -577,8 +680,8 @@ async function prepareBranchAndCreatePR(
   //   - 5xx / transient network errors → the agent should be able to
   //     retry or report the real failure.
   try {
-    const pr = await createPullRequestOnGitHub(deps, title, bodyText, baseBranch, head);
-    return { pr };
+    const pr = await createPullRequestOnGitHub(deps, title, bodyText, baseBranch, head, fork);
+    return { pr, ...(fork ? { fork } : {}) };
   } catch (error) {
     const status = getErrorStatus(error);
     const message = error instanceof Error ? error.message : String(error);
@@ -594,7 +697,7 @@ async function prepareBranchAndCreatePR(
         `(HTTP ${status}): ${message}. ` +
         `The branch is ready — a compare URL will be provided.`
     );
-    return { prError: { status, message } };
+    return { prError: { status, message }, ...(fork ? { fork } : {}) };
   }
 }
 
@@ -603,13 +706,18 @@ async function createPullRequestOnGitHub(
   title: string,
   body: string,
   baseBranch: string,
-  headBranch: string
+  headBranch: string,
+  fork: ForkInfo | undefined
 ): Promise<GitHubPullRequestResult> {
   const owner = deps.context.repo.owner;
   const repo = deps.context.repo.repo;
   const log = createLogger(deps);
 
-  log.debug(`Creating pull request...`);
+  // Cross-repository PR head: GitHub/Forgejo identify the fork with the
+  // "owner:branch" form. Same-repository PRs use the plain branch name.
+  const head = fork ? `${fork.owner}:${headBranch}` : headBranch;
+
+  log.debug(`Creating pull request (head: ${head})...`);
 
   const result = await deps.octokit.rest.pulls.create({
     owner,
@@ -617,7 +725,7 @@ async function createPullRequestOnGitHub(
     title,
     body,
     base: baseBranch,
-    head: headBranch,
+    head,
   });
 
   return {
@@ -631,15 +739,21 @@ async function createPullRequestOnGitHub(
 /**
  * Create a pull request end-to-end.
  *
- * Orchestrates the full flow: determines the base branch, checks for working-tree
- * changes, creates a branch + commit + push via the `git` CLI, and opens the PR.
- * When `dryRun` is `true` the operation is simulated and no resources are created.
+ * Orchestrates the full flow: determines the base branch, checks for
+ * working-tree changes, creates a branch + commit and pushes it to `origin`,
+ * and opens the PR. When `origin` refuses the push for lack of permission,
+ * the branch is pushed to the agent's fork (created on first use) and the
+ * PR head is the cross-repository `forkOwner:branch` form. When `dryRun` is
+ * `true` the operation is simulated and no resources are created.
  *
  * @param deps - Module dependencies.
  * @param params - Parameters controlling title, body, base branch, and dry-run.
  * @returns The tool result containing a human-readable message and structured
  *          details about the created PR (or dry-run output).
- * @throws {Error} If no changed files are detected or the GitHub API call fails.
+ * @throws {Error} If no changed files are detected, the push fails, the
+ *                 fork cannot be created (fork-based PRs need a PAT — the
+ *                 default GITHUB_TOKEN authenticates as a bot that cannot
+ *                 own forks), or the GitHub API call fails.
  */
 // fallow-ignore-next-line complexity
 export async function createPullRequest(
@@ -673,24 +787,26 @@ export async function createPullRequest(
     return buildCreateDryRunResult(message, head, baseBranch);
   }
 
-  // Create and push the new branch via git CLI
   log.debug(`Preparing branch and changes via git CLI...`);
 
   try {
     const result = await prepareBranchAndCreatePR(deps, baseBranch, head, title, bodyText, log);
+    const { fork } = result;
 
     // PR was created successfully
     if (result.pr) {
       const successMessage = buildCreateSuccessMessage(result.pr);
       log.info(`SUCCESS: ${successMessage}`);
-      return buildCreateSuccessResult(result.pr);
+      return buildCreateSuccessResult(result.pr, fork);
     }
 
     // Branch was created and pushed but the PR object could not be opened
     // (e.g. token lacks pull-requests:write on Forgejo). Provide a compare
-    // URL so the user or agent can open the PR manually.
+    // URL so the user or agent can open the PR manually. Fork-based PRs use
+    // the cross-repository "forkOwner:branch" head form in the compare URL.
     if (result.prError) {
-      const compareUrl = buildCompareUrl(deps, baseBranch, head);
+      const compareHead = fork ? `${fork.owner}:${head}` : head;
+      const compareUrl = buildCompareUrl(deps, baseBranch, compareHead);
       const message = buildCreateFallbackMessage(
         baseBranch,
         head,
@@ -698,7 +814,7 @@ export async function createPullRequest(
         result.prError.message
       );
       log.info(`PARTIAL SUCCESS: ${message}`);
-      return buildCreateFallbackResult(message, head, baseBranch, compareUrl);
+      return buildCreateFallbackResult(message, head, baseBranch, compareUrl, fork);
     }
 
     // Defensive — should never reach here

@@ -74,6 +74,7 @@ export class Agent {
   private session!: AgentSession;
   private thinkingLevel: ThinkingLevel;
   private outputChunks: string[] = [];
+  private outputMessages: string[] = [];
   private logger: Logger;
   private platformProvider: PlatformProvider;
   private config: PiConfig;
@@ -86,6 +87,12 @@ export class Agent {
    * time `agent_settled` fires.
    */
   private lastAgentError: string | undefined;
+  /**
+   * Whether the most recent run ended because it was aborted. Captured from
+   * the `aborted` flag on the `agent_settled` session event and resolved to
+   * its final value by the time `run()` returns.
+   */
+  private lastRunAborted = false;
   /**
    * The session event handler registered during {@link ready}. Stored as
    * a field so that test helpers can wire mock sessions to dispatch events
@@ -165,6 +172,24 @@ export class Agent {
         `[provider] Overriding base URL for ${this.config.provider}: ${this.config.baseUrl}`
       );
       this.modelRuntime.registerProvider(this.config.provider, { baseUrl: this.config.baseUrl });
+    }
+
+    // Fetch the latest model catalog from pi.dev so models newer than the bundled SDK resolve.
+    // Must run after the API key is set: the SDK only fetches catalogs for providers that have a credential.
+    // The SDK skips the network when PI_OFFLINE is set.
+    if (this.config.refreshModelCatalog === false) {
+      this.logger.debug('[models] Skipping model catalog refresh (refresh_model_catalog=false)');
+    } else {
+      const { errors } = await this.modelRuntime.refresh({
+        providers: [this.config.provider],
+        signal: AbortSignal.timeout(MODEL_REFRESH_TIMEOUT_MS),
+      });
+      const refreshError = errors.get(this.config.provider);
+      if (refreshError) {
+        this.logger.warning(
+          `[models] Could not refresh the model catalog: ${refreshError.message}`
+        );
+      }
     }
 
     // Phase 1: Create services (loads extensions, registers providers).
@@ -263,6 +288,16 @@ export class Agent {
       this.logger.info('[auto-compaction] enabled');
     }
 
+    // Apply the prompt cache-warming mode when explicitly configured. The
+    // SDK already defaults to "streaming" (protect prefixes during long
+    // tool runs); "off" disables it and "idle" also refreshes between
+    // prompts. Refreshes are billed as a cache read + one output token and
+    // only fire when the expected savings clear the SDK's cost threshold.
+    if (this.config.cacheWarming) {
+      session.setCacheWarmingMode(this.config.cacheWarming);
+      this.logger.info(`[cache-warming] mode set to "${this.config.cacheWarming}"`);
+    }
+
     // Validate that all requested tool names actually exist after extensions
     // are loaded. This provides early, actionable errors instead of silently
     // dropping unknown names.
@@ -302,6 +337,9 @@ export class Agent {
         case 'message_update':
           this.handleMessageUpdate(event.assistantMessageEvent);
           break;
+        case 'message_end':
+          this.handleMessageEnd(event.message);
+          break;
         case 'agent_end':
           this.handleAgentEnd(event.messages);
           break;
@@ -310,6 +348,7 @@ export class Agent {
           // or queued continuations will fire. Route the prompt-complete
           // callback here for cleaner lifecycle semantics (the agent is
           // truly done, not just one iteration finished).
+          this.lastRunAborted = event.aborted ?? false;
           this.events.onPromptComplete?.();
           break;
         default:
@@ -317,6 +356,32 @@ export class Agent {
       }
     };
     this.session.subscribe(this.sessionEventHandler);
+
+    // Bind extensions to the session. `createAgentSessionFromServices` binds
+    // the core handlers but never emits `session_start`; extensions — most
+    // notably MCP, which connects its servers there — rely on it. Headless
+    // frontends bind with `mode: "print"` (there is no UI context).
+    await this.session.bindExtensions({
+      mode: 'print',
+      onError: error => this.logger.error(`[extension] ${error.extensionPath}: ${error.error}`),
+    });
+
+    // Activate the built-in orchestration tools when explicitly enabled. The
+    // SDK registers `codemode` and `tool_search` inactive; MCP servers may also
+    // activate them from `session_start` based on their exposure. Naming them
+    // still respects the `loaded_tools` allowlist (the SDK ignores tools outside
+    // it), so an explicit allowlist stays authoritative.
+    const orchestrationTools = [
+      ...(this.config.enableCodemode ? ['codemode'] : []),
+      ...(this.config.enableToolSearch ? ['tool_search'] : []),
+    ];
+    if (orchestrationTools.length > 0) {
+      this.session.setActiveToolsByName([
+        ...this.session.getActiveToolNames(),
+        ...orchestrationTools,
+      ]);
+      this.logger.info(`[tools] Activated: ${orchestrationTools.join(', ')}`);
+    }
 
     return this;
   }
@@ -384,8 +449,9 @@ export class Agent {
    * Run the agent with the given prompt and return the accumulated text response with session statistics.
    *
    * @param text - The prompt text to send. Must be non-empty.
-   * @returns The full assistant text response, session statistics, and any
-   *          session-level error that ended the run early.
+   * @returns The full assistant text response with per-message boundaries,
+   *          session statistics, and any session-level error that ended the
+   *          run early.
    * @throws {Error} If `text` is falsy.
    */
   async run(text: string | undefined): Promise<PromptResult> {
@@ -394,8 +460,10 @@ export class Agent {
     }
 
     // Reset error state for this run. The agent_end event handler will
-    // populate this field during the session.
+    // populate this field during the session, and the agent_settled handler
+    // records whether the run was aborted.
     this.lastAgentError = undefined;
+    this.lastRunAborted = false;
 
     await this.session.prompt(text);
 
@@ -403,10 +471,12 @@ export class Agent {
     // handler, so it fires when the session has truly settled.
 
     const result = this.outputChunks.join('');
+    const messages = [...this.outputMessages];
     const sessionStats = this.collectSessionStats();
     const error = this.lastAgentError;
+    const aborted = this.lastRunAborted;
 
-    return { result, sessionStats, error };
+    return { result, messages, sessionStats, error, aborted };
   }
 
   /**
@@ -492,6 +562,42 @@ export class Agent {
         break;
       default:
         break;
+    }
+  }
+
+  /**
+   * Handle `message_end` session events.
+   *
+   * Collects each finished assistant message's text into {@link outputMessages}
+   * (blank messages and failed auto-retry attempts dropped), preserving the
+   * SDK's message boundaries. The last collected entry is the run's final
+   * output; earlier entries are intermediate narration emitted between tool
+   * calls.
+   *
+   * @param message - The message whose stream just ended.
+   * @private
+   */
+  private handleMessageEnd(message: AgentMessage): void {
+    if ((message as { role?: string }).role !== 'assistant') {
+      return;
+    }
+    const assistant = message as {
+      content: { type: string; text: string }[];
+      stopReason?: string;
+    };
+    // The SDK keeps a failed auto-retry attempt's message in the transcript
+    // and emits its message_end before retrying. Without this skip, the
+    // abandoned partial narration becomes the expanded final output whenever
+    // the retry itself ends with an error.
+    if (assistant.stopReason === 'error') {
+      return;
+    }
+    const text = assistant.content
+      .filter(block => block.type === 'text')
+      .map(block => block.text)
+      .join('');
+    if (text.trim().length > 0) {
+      this.outputMessages.push(text);
     }
   }
 

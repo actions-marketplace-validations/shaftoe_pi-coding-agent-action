@@ -60,7 +60,7 @@ describe('ActionOrchestrator', () => {
     const getInputMock = vi.fn((name: string) => {
       const defaults: Record<string, string> = {
         provider: 'anthropic',
-        model: 'claude-sonnet-4-5',
+        model: 'claude-sonnet-4-6',
         token: 'test-token',
         thinking_level: '',
         prompt: '',
@@ -89,7 +89,7 @@ describe('ActionOrchestrator', () => {
     // Default config (matches what gatherActionsConfig produces with default inputs)
     defaultConfig = {
       provider: 'anthropic',
-      model: 'claude-sonnet-4-5',
+      model: 'claude-sonnet-4-6',
       token: 'test-token',
       thinkingLevel: '',
       promptInput: '',
@@ -127,6 +127,7 @@ describe('ActionOrchestrator', () => {
     // Create mock Pi agent
     const runMock = vi.fn(async () => ({
       result: 'Here are your tests!',
+      messages: [],
       sessionStats: undefined,
       error: undefined,
     }));
@@ -192,7 +193,7 @@ describe('ActionOrchestrator', () => {
 
       expectFactoryCalledWith(mockPiFactory, mockCore, mockProvider, {
         provider: 'anthropic',
-        model: 'claude-sonnet-4-5',
+        model: 'claude-sonnet-4-6',
         token: 'test-token',
       });
     });
@@ -349,7 +350,7 @@ describe('ActionOrchestrator', () => {
       expect(text).toBe('Your tests are ready!');
       expect(metadata).toMatchObject({
         provider: 'anthropic',
-        model: 'claude-sonnet-4-5',
+        model: 'claude-sonnet-4-6',
         executionDuration: expect.any(Temporal.Duration),
       });
     });
@@ -363,6 +364,91 @@ describe('ActionOrchestrator', () => {
       // Should always post a comment even when result is empty
       const [text] = getFinalCommentCall(mockGit);
       expect(text).toBe('✅ Agent session completed');
+    });
+
+    test('separates assistant messages with blank lines when collapse_intermediate_output is off', async () => {
+      setAgentRunResult(mockPiAgent, {
+        result: 'checking the diffchecking again## All green',
+        messages: ['checking the diff', 'checking again', '## All green'],
+      });
+
+      const orchestrator = createOrchestrator();
+      await orchestrator.execute();
+
+      const [text] = getFinalCommentCall(mockGit);
+      expect(text).toBe('checking the diff\n\nchecking again\n\n## All green');
+    });
+
+    test('folds intermediate messages when collapse_intermediate_output is on', async () => {
+      setAgentRunResult(mockPiAgent, {
+        result: 'checking the diffchecking again## All green',
+        messages: ['checking the diff', 'checking again', '## All green'],
+      });
+
+      const orchestrator = createOrchestrator({ collapseIntermediateOutput: true });
+      await orchestrator.execute();
+
+      const [text] = getFinalCommentCall(mockGit);
+      expect(text).toBe(
+        '<details>\n<summary><em>Agent progress</em></summary>\n\n' +
+          'checking the diff\n\nchecking again\n\n</details>\n\n## All green'
+      );
+    });
+
+    test('posts a single message without a details block when collapsing', async () => {
+      setAgentRunResult(mockPiAgent, { result: '## All green', messages: ['## All green'] });
+
+      const orchestrator = createOrchestrator({ collapseIntermediateOutput: true });
+      await orchestrator.execute();
+
+      const [text] = getFinalCommentCall(mockGit);
+      expect(text).toBe('## All green');
+    });
+
+    test('falls back to the raw result when collapsing yields no messages', async () => {
+      setAgentRunResult(mockPiAgent, { result: '## All green', messages: [] });
+
+      const orchestrator = createOrchestrator({ collapseIntermediateOutput: true });
+      await orchestrator.execute();
+
+      const [text] = getFinalCommentCall(mockGit);
+      expect(text).toBe('## All green');
+    });
+
+    test('folds the partial result in the error comment when collapsing', async () => {
+      setAgentRunResult(mockPiAgent, {
+        result: 'checking the diff## Partial findings',
+        messages: ['checking the diff', '## Partial findings'],
+        error: '429 Usage limit reached',
+      });
+
+      const orchestrator = createOrchestrator({ collapseIntermediateOutput: true });
+      await orchestrator.execute();
+
+      const [text] = getFinalCommentCall(mockGit);
+      expect(text).toBe(
+        '<details>\n<summary><em>Agent progress</em></summary>\n\n' +
+          'checking the diff\n\n</details>\n\n## Partial findings\n\n---\n\n' +
+          '❌ Agent session ended with error: 429 Usage limit reached'
+      );
+    });
+
+    test('folds the partial result in the aborted comment when collapsing', async () => {
+      setAgentRunResult(mockPiAgent, {
+        result: 'checking the diff## Partial findings',
+        messages: ['checking the diff', '## Partial findings'],
+        aborted: true,
+      });
+
+      const orchestrator = createOrchestrator({ collapseIntermediateOutput: true });
+      await orchestrator.execute();
+
+      const [text] = getFinalCommentCall(mockGit);
+      expect(text).toBe(
+        '<details>\n<summary><em>Agent progress</em></summary>\n\n' +
+          'checking the diff\n\n</details>\n\n## Partial findings\n\n---\n\n' +
+          '❌ Agent session ended with error: Agent session was aborted before completing'
+      );
     });
 
     test('logs session html export path in summary block after banner', async () => {
@@ -612,6 +698,44 @@ describe('ActionOrchestrator', () => {
       await orchestrator.execute();
 
       expect(mockPiAgent.exportSessionHtml).toHaveBeenCalled();
+    });
+
+    test('marks action as failed when run is aborted without error', async () => {
+      setAgentRunResult(mockPiAgent, { aborted: true });
+
+      const orchestrator = createOrchestrator();
+      await expect(orchestrator.execute()).resolves.toBeUndefined();
+
+      expect(mockOutputSink.setFailed).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'Agent session was aborted before completing' })
+      );
+      expect(mockOutputSink.setOutput).toHaveBeenCalledWith('success', false);
+    });
+
+    test('posts partial result with aborted notice when run is aborted', async () => {
+      setAgentRunResult(mockPiAgent, {
+        result: 'Partial progress before cancellation',
+        aborted: true,
+      });
+
+      const orchestrator = createOrchestrator();
+      await orchestrator.execute();
+
+      const [text] = getFinalCommentCall(mockGit);
+      expect(text).toBe(
+        'Partial progress before cancellation\n\n---\n\n❌ Agent session ended with error: Agent session was aborted before completing'
+      );
+    });
+
+    test('does not log success banner when run is aborted', async () => {
+      setAgentRunResult(mockPiAgent, { aborted: true });
+
+      const orchestrator = createOrchestrator();
+      await orchestrator.execute();
+
+      const infoCalls = (mockCore.info as any).mock.calls.map((c: any[]) => c[0] as string);
+      expect(infoCalls).not.toContain('✅ Agent session completed');
+      expect(infoCalls).toContain('⚠️ Agent session was aborted before completing');
     });
 
     test('deletes reaction when session ends with error', async () => {
@@ -1305,7 +1429,7 @@ describe('ActionOrchestrator', () => {
       const getInputMock = vi.fn((name: string) => {
         const inputs: Record<string, string> = {
           provider: 'anthropic',
-          model: 'claude-sonnet-4-5',
+          model: 'claude-sonnet-4-6',
           token: 'test-token',
           thinking_level: '',
           prompt: '',
@@ -1752,6 +1876,8 @@ describe('ActionOrchestrator', () => {
       const body = JSON.parse(init.body);
       expect(body.visibility).toBe('unlisted');
       expect(body.title).toBe('Pi session — test-owner/test-repo#1 (run 123)');
+      // Default TTL is 7 days (shareGistExpiration unset).
+      expect(body.expire).toBe('7days');
       expect(init.headers.Authorization).toBe('Bearer og_opengist-token');
 
       // Outputs carry the raw-HTML link (renders standalone), not pi.dev.
@@ -1768,6 +1894,30 @@ describe('ActionOrchestrator', () => {
       expect(mockCore.info).toHaveBeenCalledWith(
         '🔗 Session shared: https://gist.l3x.in/bot/my-session/raw/HEAD/session.html'
       );
+    });
+
+    test('forwards shareGistExpiration to the Opengist create request', async () => {
+      globalThis.fetch = vi.fn(async () => ({
+        ok: true,
+        status: 201,
+        json: async () => ({
+          id: 'og-uuid-123',
+          html_url: 'https://gist.l3x.in/bot/my-session',
+        }),
+        text: async () => '',
+      })) as unknown as typeof fetch;
+
+      const orchestrator = createOrchestrator({
+        shareSession: true,
+        shareGistProvider: 'opengist',
+        shareGistApiUrl: 'https://gist.l3x.in/api/gists',
+        shareGistToken: 'og_opengist-token',
+        shareGistExpiration: 'never',
+      });
+      await orchestrator.execute();
+
+      const body = JSON.parse((globalThis.fetch as any).mock.calls[0][1].body);
+      expect(body.expire).toBe('never');
     });
 
     test('Opengist share_url uses a custom viewer link when PI_SHARE_VIEWER_URL is set', async () => {

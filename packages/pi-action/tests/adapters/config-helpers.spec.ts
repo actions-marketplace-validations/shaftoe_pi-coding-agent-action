@@ -14,6 +14,7 @@ import {
   MISSING_PROVIDER_MESSAGE,
   parseBooleanInput,
   parseLoadedTools,
+  parseMcpServers,
   parsePositiveIntInput,
   parseStringListInput,
   validateRequiredInputs,
@@ -141,13 +142,79 @@ describe('parseLoadedTools', () => {
   });
 });
 
+describe('parseMcpServers', () => {
+  test('returns undefined for empty/whitespace input', () => {
+    expect(parseMcpServers('')).toBeUndefined();
+    expect(parseMcpServers('   ')).toBeUndefined();
+  });
+
+  test('parses a bare servers map (stdio + http)', () => {
+    const raw = JSON.stringify({
+      filesystem: { command: 'npx', args: ['-y', 'server-filesystem'] },
+      docs: { url: 'https://example.com/mcp', headers: { Authorization: 'Bearer ${DOCS}' } },
+    });
+    const parsed = parseMcpServers(raw);
+    expect(parsed?.servers).toHaveProperty('filesystem');
+    expect(parsed?.servers).toHaveProperty('docs');
+    expect(parsed?.autoEnableCodemode).toBeUndefined();
+  });
+
+  test('parses the full mcp.json shape with autoEnableCodemode', () => {
+    const raw = JSON.stringify({
+      mcpServers: { docs: { url: 'https://example.com/mcp' } },
+      autoEnableCodemode: false,
+    });
+    const parsed = parseMcpServers(raw);
+    expect(Object.keys(parsed?.servers ?? {})).toEqual(['docs']);
+    expect(parsed?.autoEnableCodemode).toBe(false);
+  });
+
+  test('throws on malformed JSON', () => {
+    expect(() => parseMcpServers('{not json')).toThrow(/Invalid `mcp_servers` JSON/);
+  });
+
+  test('rejects non-object roots and mcpServers values', () => {
+    expect(() => parseMcpServers('[]')).toThrow(/expected a JSON object/);
+    expect(() => parseMcpServers('"nope"')).toThrow(/expected a JSON object/);
+    expect(() => parseMcpServers(JSON.stringify({ mcpServers: [] }))).toThrow(
+      /`mcpServers` must be a JSON object/
+    );
+  });
+
+  test('rejects a server without command or url', () => {
+    expect(() => parseMcpServers(JSON.stringify({ broken: { type: 'stdio' } }))).toThrow(
+      /Invalid MCP server "broken"/
+    );
+  });
+
+  test('rejects a server that sets both command and url', () => {
+    expect(() =>
+      parseMcpServers(JSON.stringify({ broken: { command: 'x', url: 'https://x' } }))
+    ).toThrow(/Invalid MCP server "broken": both "command" and "url" set/);
+  });
+
+  test('rejects a server entry that is not an object', () => {
+    expect(() => parseMcpServers(JSON.stringify({ broken: 'not-an-object' }))).toThrow(
+      /Invalid MCP server "broken": expected a JSON object/
+    );
+  });
+
+  test('rejects a non-boolean autoEnableCodemode', () => {
+    expect(() =>
+      parseMcpServers(
+        JSON.stringify({ mcpServers: { docs: { url: 'https://x' } }, autoEnableCodemode: 'yes' })
+      )
+    ).toThrow(/autoEnableCodemode` must be a boolean/);
+  });
+});
+
 describe('validateRequiredInputs', () => {
   test('does not throw when both provider and model are non-empty', () => {
-    expect(() => validateRequiredInputs('anthropic', 'claude-sonnet-4-5')).not.toThrow();
+    expect(() => validateRequiredInputs('anthropic', 'claude-sonnet-4-6')).not.toThrow();
   });
 
   test('throws the documented missing-provider message when provider is empty', () => {
-    expect(() => validateRequiredInputs('', 'claude-sonnet-4-5')).toThrow(MISSING_PROVIDER_MESSAGE);
+    expect(() => validateRequiredInputs('', 'claude-sonnet-4-6')).toThrow(MISSING_PROVIDER_MESSAGE);
   });
 
   test('throws the documented missing-model message when model is empty', () => {
@@ -163,7 +230,7 @@ describe('validateRequiredInputs', () => {
     expect(MISSING_PROVIDER_MESSAGE).toMatch(/anthropic/);
     expect(MISSING_PROVIDER_MESSAGE).toMatch(/openai/);
     expect(MISSING_PROVIDER_MESSAGE).toMatch(/google/);
-    expect(MISSING_MODEL_MESSAGE).toMatch(/claude-sonnet-4-5/);
+    expect(MISSING_MODEL_MESSAGE).toMatch(/claude-sonnet-4-6/);
     expect(MISSING_MODEL_MESSAGE).toMatch(/gpt-4o/);
   });
 });

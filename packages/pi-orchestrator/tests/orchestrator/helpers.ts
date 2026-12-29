@@ -15,16 +15,20 @@ import type { CreateReactionType, GitAdapter, PiAgent } from '@alexanderfortin/p
 
 export interface AgentRunOverrides {
   result?: string;
+  messages?: string[];
   sessionStats?: Record<string, unknown> | undefined;
   error?: string | undefined;
+  aborted?: boolean;
 }
 
 /** Configure the agent's `run` mock to resolve with the given overrides. */
 export function setAgentRunResult(agent: PiAgent, overrides: AgentRunOverrides = {}) {
   const fn = vi.fn(async () => ({
     result: overrides.result ?? '',
+    messages: overrides.messages ?? [],
     sessionStats: overrides.sessionStats ?? undefined,
     error: overrides.error ?? undefined,
+    aborted: overrides.aborted ?? false,
   }));
   (agent as any).run = fn;
   return fn;

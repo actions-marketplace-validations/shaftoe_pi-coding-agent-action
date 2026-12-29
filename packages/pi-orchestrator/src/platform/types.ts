@@ -177,6 +177,17 @@ export interface CreatePullRequestDetails {
    * Present only when {@link prCreated} is `false`.
    */
   compareUrl?: string;
+  /**
+   * Owner of the fork the PR head branch was pushed to. Present only when
+   * the PR was opened from the agent's fork of the target repository.
+   */
+  forkOwner?: string;
+  /**
+   * Repository name of the fork the PR head branch was pushed to. Present
+   * only when the PR was opened from the agent's fork of the target
+   * repository.
+   */
+  forkRepo?: string;
 }
 
 export interface UpdatePullRequestParams {
@@ -290,6 +301,8 @@ export interface GetWorkflowRunLogsParams {
   repo?: string;
   /** The workflow run ID to fetch logs for. */
   run_id: number;
+  /** Fetch only this job's logs. The job must belong to the specified run. */
+  job_id?: number;
   /** Maximum total log bytes to return. Defaults to 51200 (50KB). */
   max_bytes?: number;
 }
@@ -373,6 +386,9 @@ export interface PlatformProvider {
 
   /**
    * Create the final comment with optional metadata footer.
+   *
+   * When `updateComment` is true, implementations should update/overwrite
+   * the bot's previous comment (if any) rather than creating a new one.
    *
    * @param body - The comment body.
    * @param metadata - Optional metadata to include in the footer.

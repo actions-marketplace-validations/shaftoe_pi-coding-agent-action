@@ -8,7 +8,7 @@
 export { ActionOrchestrator, buildSessionSuccessBody, buildSessionErrorBody } from './orchestrator';
 
 // Formatting helpers
-export { formatCost } from './format';
+export { formatCost, buildCollapsedBody } from './format';
 
 // Agent
 export { Agent, wrapAgent } from './pi';
@@ -49,7 +49,11 @@ export { getCIStatusToolFactory } from './pi/tools/get-ci-status';
 export { getPRDiffToolFactory, executeGetPRDiff } from './pi/tools/get-pr-diff';
 export { getIssueOrPRThreadToolFactory } from './pi/tools/get-thread';
 export { getWorkflowRunLogsToolFactory } from './pi/tools/get-workflow-run-logs';
+export { parseActionsUrl, parseActionsUrlToolFactory } from './pi/tools/parse-actions-url';
+export type { ParseActionsUrlDetails } from './pi/tools/parse-actions-url';
 export { updatePullRequestToolFactory } from './pi/tools/update-pr';
+export { createSummarizeToolFactory } from './pi/tools/summarize';
+export type { SummarizeTextDetails } from './pi/tools/summarize';
 
 // Version
 export { getActionVersion, getPiVersion, formatActionVersion } from './version';
@@ -70,7 +74,10 @@ export {
   createOpengistGist,
   opengistGistProvider,
   DEFAULT_OPENGIST_API_PATH,
+  DEFAULT_OPENGIST_EXPIRATION,
+  OPENGIST_EXPIRATIONS,
 } from './share/opengist';
+export type { OpengistExpiration } from './share/opengist';
 export { resolveGistProvider, resolveShareToken } from './share/provider';
 export type { ShareProviderConfig } from './share/provider';
 

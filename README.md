@@ -3,6 +3,9 @@
 <p align="center">
   <a href="https://github.com/shaftoe/pi-coding-agent-action/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/shaftoe/pi-coding-agent-action?logo=github"></a>
   <a href="https://github.com/marketplace/actions/pi-github-action"><img alt="Marketplace" src="https://img.shields.io/badge/Marketplace-2C8EBB?logo=githubactions&logoColor=white"></a>
+  <!-- PI_SDK_BADGE_START -->
+  <a href="https://www.npmjs.com/package/@earendil-works/pi-coding-agent"><img alt="Pi SDK v1.10.0" src="https://img.shields.io/badge/Pi%20SDK-v1.10.0-2C8EBB?logo=pi"></a>
+  <!-- PI_SDK_BADGE_END -->
   <a href="https://www.typescriptlang.org/"><img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white"></a>
   <a href="https://github.com/shaftoe/pi-coding-agent-action/actions/workflows/build.yml"><img alt="Build" src="https://github.com/shaftoe/pi-coding-agent-action/actions/workflows/build.yml/badge.svg?branch=v2"></a>
   <a href="https://github.com/shaftoe/pi-coding-agent-action/actions/workflows/release.yml"><img alt="Release" src="https://github.com/shaftoe/pi-coding-agent-action/actions/workflows/release.yml/badge.svg?branch=v2"></a>
@@ -57,7 +60,7 @@ Create a workflow file, e.g., `.github/workflows/pi-agent.yml`. See the [interac
 The `develop` branch is in constant development while the `v2` branch is considered stable, if you don't want the bleeding edge you can pin to a specific release, e.g.
 
 ```yaml
-   uses: shaftoe/pi-coding-agent-action@v2.27.1
+uses: shaftoe/pi-coding-agent-action@v2.32.0
 ```
 
 > [!NOTE]
@@ -65,25 +68,27 @@ The `develop` branch is in constant development while the `v2` branch is conside
 
 The action is bundled into a single `dist/index.js` via [esbuild](https://esbuild.github.io/) so no `node_modules` are needed at runtime. Non-code Pi SDK assets (HTML templates, theme JSON) are copied to `dist/pi-sdk/` and resolved via the `PI_PACKAGE_DIR` environment variable.
 
-Dependencies (including Pi itself) are [updated regularly](./.github/workflows/daily-deps-update.yml) to keep up with new releases.
+Dependencies (including Pi itself) are kept up to date via the [Renovate](https://github.com/apps/renovate) GitHub app.
 
 If you need to pin to a specific Pi SDK version check out previous release tags and refer to the following table to find the correct version:
 
 <!-- DEPS_TABLE_START -->
 
-| Dependency | Version | Description |
-|---|---|---|
-| `@actions/core` | `3.0.1` | GitHub Actions core I/O (inputs, outputs, logging) |
-| `@actions/github` | `9.1.1` | GitHub API client (Octokit wrapper) |
-| `@earendil-works/pi-agent-core` | `0.84.3` | Pi Agent Core — agent orchestration primitives |
-| `@earendil-works/pi-ai` | `0.84.3` | Pi AI — AI model abstractions and providers |
-| `@earendil-works/pi-coding-agent` | `0.84.3` | Pi SDK — AI coding agent runtime |
-| `@js-temporal/polyfill` | `0.5.1` | Temporal API polyfill |
-| `@octokit/core` | `7.0.6` | Octokit REST API client core |
-| `@octokit/plugin-rest-endpoint-methods` | `17.0.0` | Octokit REST API endpoint methods |
-| `ignore` | `7.0.6` | `.gitignore`-style pattern matching |
-| `simple-git` | `3.36.0` |  |
-| `typebox` | `1.3.6` | JSON Schema Type Builder |
+This build bundles the [Pi SDK](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) (`@earendil-works/pi-coding-agent`) **v1.10.0** — the same version stamped on the action's issue-comment reports.
+
+| Dependency                              | Version  | Description                                        |
+| --------------------------------------- | -------- | -------------------------------------------------- |
+| `@actions/core`                         | `3.0.1`  | GitHub Actions core I/O (inputs, outputs, logging) |
+| `@actions/github`                       | `9.1.1`  | GitHub API client (Octokit wrapper)                |
+| `@earendil-works/pi-agent-core`         | `1.10.0` | Pi Agent Core — agent orchestration primitives     |
+| `@earendil-works/pi-ai`                 | `1.10.0` | Pi AI — AI model abstractions and providers        |
+| `@earendil-works/pi-coding-agent`       | `1.10.0` | Pi SDK — AI coding agent runtime                   |
+| `@js-temporal/polyfill`                 | `0.5.1`  | Temporal API polyfill                              |
+| `@octokit/core`                         | `7.0.8`  | Octokit REST API client core                       |
+| `@octokit/plugin-rest-endpoint-methods` | `17.0.0` | Octokit REST API endpoint methods                  |
+| `ignore`                                | `7.0.18` | `.gitignore`-style pattern matching                |
+| `simple-git`                            | `4.3.0`  |                                                    |
+| `typebox`                               | `1.4.10` | JSON Schema Type Builder                           |
 
 <!-- DEPS_TABLE_END -->
 
@@ -120,6 +125,9 @@ jobs:
     if: startsWith(github.event.comment.body, '/pi ')
     runs-on: ubuntu-latest
     steps:
+      - name: Clone repository to work on
+        uses: actions/checkout@v7
+
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
@@ -166,7 +174,8 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - name: Clone the repository to work on
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
@@ -223,7 +232,8 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - name: Clone the repository to work on
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -258,6 +268,50 @@ You can also call a `workflow_dispatch` from another workflow step, e.g. to auto
 > [!TIP]
 > Combine `pr_number` with other inputs like `thinking_level`, `loaded_tools`, or `extensions` to customize the review behavior. For example, use `loaded_tools` to restrict the agent to read-only tools when you only want feedback without automatic fixes.
 
+### Comment Update Mode
+
+When running the action in automated workflows (e.g. PR reviews on `pull_request: [opened, synchronize]`), each push creates a new commit, which can result in many incremental comments from the bot cluttering the PR thread. By default, each run posts a new top-level comment.
+
+Set `update_comment: true` to instruct the action to **update/overwrite its previous comment** instead of creating a new one. The action identifies its prior comments by looking for a hidden HTML marker (`<!-- pi-coding-agent-comment -->`) embedded at the start of the comment body, so it will not touch comments authored by other users or bots.
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the repository to work on
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - uses: shaftoe/pi-coding-agent-action@v2
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          provider: ${{ vars.PROVIDER }}
+          model: ${{ vars.MODEL }}
+          token: ${{ secrets.API_KEY }}
+          prompt: 'Review this PR for bugs and security concerns.'
+          update_comment: true
+```
+
+Behavior notes:
+
+- **Opt-in**: defaults to `false`, so existing workflows are unaffected.
+- **Fallback**: if `update_comment` is `true` but no previous bot comment is found (e.g. first run), a new comment is created as usual.
+- **Scope**: both top-level issue/PR comments and inline PR review-comment replies are updated. The two namespaces are fetched via different endpoints (`issues.listComments` vs. `pulls.listReviewComments`), so the lookup is namespace-aware.
+- **Marker**: the hidden HTML marker is invisible in rendered Markdown, so it does not change the visual appearance of the comment for end users.
+
+> [!NOTE]
+> If you prefer to **delete** older comments entirely rather than overwrite them, GitHub does not expose a direct "replace" API — the overwrite approach used here preserves comment history (GitHub keeps prior versions accessible via the comment edit history). For fully removing old comments, that would require a separate "prune stale bot comments" tool/step outside the scope of this feature.
+
 ### Recurring Tasks
 
 You can use the `schedule` trigger to run the action periodically for automated maintenance tasks like dependency audits, security scans, documentation updates, or code quality checks.
@@ -282,7 +336,8 @@ jobs:
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - name: Clone the repository to work on
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -323,7 +378,8 @@ jobs:
   docs-sync:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - name: Clone the repository to work on
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -375,7 +431,8 @@ jobs:
     if: github.event.assignee.login == 'my-pi-bot'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - name: Clone the repository to work on
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           # Check out the PR head branch when triggered from a PR
@@ -400,6 +457,7 @@ jobs:
 
 > [!TIP]
 > Use separate `if` conditions or separate jobs to customize behaviour per type — e.g. auto-fix issues but only review PRs:
+>
 > ```yaml
 > jobs:
 >   fix-issue:
@@ -436,6 +494,7 @@ You can load custom Pi extensions to add additional custom tools or modify agent
 ```
 
 Supported extension sources:
+
 - **npm packages**: `npm:package-name` or `npm:package@version`
 - **git repositories**: `git:github.com/user/repo` (supports branches with `#branch`)
 - **local files**: Relative paths to `.ts` extension files
@@ -482,7 +541,7 @@ See the [Custom Provider documentation](https://github.com/badlogic/pi-mono/blob
 
 > [!TIP]
 > You might want to configure custom providers via the extension APIs with a package instead, e.g.:
-> 
+>
 > ```yaml
 > - name: Run Pi agent
 >   uses: shaftoe/pi-coding-agent-action@v2
@@ -563,6 +622,51 @@ The default value is `all`. Tool names must match exactly — the run fails earl
 > [!WARNING]
 > `loaded_tools` can only reference tools that are actually available in the session. If `load_builtin_extensions` is set to `false`, built-in GitHub tool names won't be available to list — use `load_builtin_extensions: true` (the default) and then restrict with `loaded_tools` instead.
 
+### Tool Orchestration (codemode & tool_search)
+
+Pi ships two built-in tools that let the model orchestrate other tools rather than calling them one at a time. SDK sessions (which this action uses) do **not** load them by default, so the action exposes them as opt-in inputs:
+
+- `enable_codemode` — adds the `codemode` tool. The model writes JavaScript that calls tools (including MCP tools) in parallel, filters large results before they reach the model, and can run classifier/image models. This often cuts prompt tokens substantially on tool-heavy tasks, and is particularly useful for large CI logs and PR diffs.
+- `enable_tool_search` — adds the `tool_search` tool, which loads tools with `deferred` exposure into the model's tool set on demand.
+
+```yaml
+- uses: shaftoe/pi-coding-agent-action@v2
+  with:
+    github_token: ${{ secrets.GITHUB_TOKEN }}
+    provider: openai
+    model: gpt-5.4
+    token: ${{ secrets.OPENAI_API_KEY }}
+    enable_codemode: true
+    enable_tool_search: true
+```
+
+> [!NOTE]
+> When you also set `loaded_tools`, the allowlist stays authoritative: include `codemode` and/or `tool_search` in the list for them to be active.
+
+### MCP Servers
+
+Connect [MCP](https://modelcontextprotocol.io/) servers to give the agent access to external tools (issue trackers, docs, databases, observability, …). Pass the server definitions as JSON in the `mcp_servers` input — either a bare map or the `mcp.json` shape:
+
+```yaml
+- uses: shaftoe/pi-coding-agent-action@v2
+  with:
+    github_token: ${{ secrets.GITHUB_TOKEN }}
+    provider: openai
+    model: gpt-5.4
+    token: ${{ secrets.OPENAI_API_KEY }}
+    mcp_servers: |
+      {
+        "docs": { "url": "https://example.com/mcp" },
+        "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."] }
+      }
+```
+
+Values under `headers`/`env` may reference environment variables with `${NAME}` (or `$NAME`), e.g. `"Authorization": "Bearer ${DOCS_TOKEN}"`. References resolve from the action's process environment — that is, the workflow step's `env:` — so keep tokens there rather than in the input. A reference to an unset variable makes that server fail to connect (it is not passed through literally). `!command` runs a shell command to produce a value, and `$$` escapes a literal `$`.
+
+Prefer `headers`/`env` for credentials: literal values there are registered as log secrets and masked, whereas secrets embedded in `args` (e.g. `["--api-key=abc123"]`) are not.
+
+Configuring any server also loads the codemode, tool_search, and MCP extensions; `codemode`/`tool_search` are activated automatically based on each server's `exposure` (`codemode` is the default). Set `"autoEnableCodemode": false` (in the `mcp.json` shape) to disable that.
+
 ### Custom Branch Names
 
 You can customize the auto-generated branch names used when Pi creates pull requests. By default, branches follow the `pi/issue{number}-{timestamp}` pattern. Use the `branch_name_template` input to override this:
@@ -575,20 +679,33 @@ You can customize the auto-generated branch names used when Pi creates pull requ
 
 #### Supported Variables
 
-| Variable | Description | Example |
-|----------|-------------|--------|
-| `{number}` | Issue or PR number | `42` |
+| Variable      | Description        | Example         |
+| ------------- | ------------------ | --------------- |
+| `{number}`    | Issue or PR number | `42`            |
 | `{timestamp}` | Epoch milliseconds | `1716543210000` |
-| `{title}` | Slugified PR title | `fix-auth-bug` |
+| `{title}`     | Slugified PR title | `fix-auth-bug`  |
 
 #### Examples
 
-| Template | Result |
-|----------|--------|
-| *(empty — default)* | `pi/issue42-1716543210000` |
-| `feature/{title}` | `feature/fix-auth-bug` |
-| `fix/{number}` | `fix/42` |
+| Template                       | Result                          |
+| ------------------------------ | ------------------------------- |
+| _(empty — default)_            | `pi/issue42-1716543210000`      |
+| `feature/{title}`              | `feature/fix-auth-bug`          |
+| `fix/{number}`                 | `fix/42`                        |
 | `{title}-{number}-{timestamp}` | `fix-auth-bug-42-1716543210000` |
+
+### Pull Requests from a Fork
+
+The agent pushes the generated branch to the repository first. Only when the repository refuses that push for lack of permission does the agent open the PR from its own fork:
+
+1. On first use the agent creates a fork of the repository under the account that owns `github_token`; subsequent runs reuse it.
+2. The generated branch is pushed to that fork.
+3. The pull request is opened on the repository with the cross-repository head `fork-owner:branch`. `update_pull_request` pushes follow-up commits to the fork as well.
+
+This mirrors how human contributors work and, in the fork case, keeps agent branches out of the repository's branch list.
+
+> [!IMPORTANT]
+> **Fork-based PRs need a token that can create forks.** When the token cannot push (e.g. a read-only PAT on someone else's repository, or a workflow whose `GITHUB_TOKEN` is restricted to `contents: read`), the default `secrets.GITHUB_TOKEN` authenticates as the repository's `github-actions[bot]`, which cannot own forks — `create_pull_request` fails with an actionable error in that case. Provide a classic PAT (with the `repo` scope) or a fine-grained PAT (with repository read/write + fork permissions) via the `github_token` input.
 
 ### Injecting Environment Variables
 
@@ -633,16 +750,16 @@ Use `outputs.<job-id>.outputs.<name>` to pass action outputs to another step or 
 ```yaml
 jobs:
   pi-agent:
-      # shortened for brevity...
-      - name: Run Pi agent
-        id: pi          # Required to access outputs from this step
-        uses: shaftoe/pi-coding-agent-action@v2
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          provider: openai
-          model: gpt-5.4
-          token: ${{ secrets.OPENAI_API_KEY }}
-          prompt: 'Generate release notes for the latest commit'
+    # shortened for brevity...
+    - name: Run Pi agent
+      id: pi # Required to access outputs from this step
+      uses: shaftoe/pi-coding-agent-action@v2
+      with:
+        github_token: ${{ secrets.GITHUB_TOKEN }}
+        provider: openai
+        model: gpt-5.4
+        token: ${{ secrets.OPENAI_API_KEY }}
+        prompt: 'Generate release notes for the latest commit'
 
   publish:
     needs: pi-agent
@@ -697,7 +814,7 @@ Both are disabled by default. When enabled, their file paths are exposed via the
 
 `share_session` replicates pi's interactive `/share` command: it uploads the exported session HTML to a gist and surfaces a shareable viewer link. Two storage backends are supported:
 
-- **GitHub Gists** *(default)* — uploads to a **secret gist** and links to the `pi.dev/session` viewer (`https://pi.dev/session/#<gistId>`). Requires a token with `gist` scope (see below).
+- **GitHub Gists** _(default)_ — uploads to a **secret gist** and links to the `pi.dev/session` viewer (`https://pi.dev/session/#<gistId>`). Requires a token with `gist` scope (see below).
 - **[Opengist](https://github.com/thomiceli/opengist)** — uploads to a self-hosted instance (e.g. `gist.l3x.in`). Because the pi.dev viewer can't read non-GitHub gists, the link renders the session directly from the gist's raw HTML. See [Opengist backend](#opengist-backend).
 
 No `gh` CLI is required — the action calls the gist REST API directly, so it also works from Forgejo/Gitea runners. Both backends honour the `PI_SHARE_VIEWER_URL` environment variable to point at a self-hosted viewer such as [`gistviewer.l3x.in`](https://gistviewer.l3x.in/) — see [Custom viewer](#custom-viewer).
@@ -729,6 +846,7 @@ Enabling `share_session` **auto-enables `export_session_html`** (the gist carrie
 
 > [!NOTE]
 > **Gist cleanup is your responsibility.** The action does not delete shared gists — they accumulate on the account that owns the `github_token`. This mirrors pi's own `/share` behaviour and is intentional (the links must stay valid for the viewer to work), but it means gists will pile up over time. To keep things tidy:
+>
 > - Use a dedicated bot account for sharing so personal gists don't get cluttered.
 > - Each gist's description includes the repo, issue number, and run ID (`Pi session — owner/repo#123 (run 456)`) for easy identification in the gist list.
 > - Periodically prune old gists via the [GitHub Gist API](https://docs.github.com/en/rest/gists/gists#delete-a-gist) or the web UI. The `gist_id` action output is available for automation — e.g. a scheduled workflow could list and delete gists older than a threshold.
@@ -751,6 +869,7 @@ Because the pi.dev viewer **cannot** read non-GitHub gists (it hardcodes `api.gi
     share_gist_provider: opengist
     share_gist_api_url: https://gist.l3x.in/api/gists   # Opengist REST API lives under /api/, not /api/v1/
     share_gist_token: ${{ secrets.OPENGIST_TOKEN }}       # Opengist access token (og_…) with gist:write scope
+    # share_gist_expiration: 7days                        # default; use `never` to keep gists forever
     provider: openai
     model: gpt-5.4
     token: ${{ secrets.OPENAI_API_KEY }}
@@ -761,8 +880,10 @@ Because the pi.dev viewer **cannot** read non-GitHub gists (it hardcodes `api.gi
 ```
 
 Notes:
+
 - The Opengist REST API create endpoint is `POST <instance>/api/gists`. Create an access token in **Settings → Access Tokens** (it starts with `og_`) and grant it the `gist:write` scope. See the [Opengist API docs](https://opengist.io/docs).
 - Gists are created as `unlisted` (not listed publicly, but readable via the unguessable URL) — the closest analogue of a GitHub "secret" gist.
+- Shared gists **expire after 7 days** by default via Opengist's server-side TTL (`share_gist_expiration`, one of `1hour`, `12hours`, `1day`, `7days`, `15days`, or `never`). Shared sessions are ephemeral CI artifacts, so they're cleaned up automatically unless you set `share_gist_expiration: never` (or use the `github` provider, which has no expiry support).
 - `share_gist_token` is required for the opengist provider (an `og_…` access token with `gist:write` scope). Unlike the `github` provider, there is **no fallback to `github_token`** — a GitHub token can never authenticate against a self-hosted Opengist instance, so without `share_gist_token` the share is skipped with a clear notice.
 - The `share_url` uses the gist's **raw route** (`<gist page>/raw/HEAD/session.html`), which Opengist serves as `text/html` so the self-contained session renders directly in a browser. The `HEAD` revision resolves to the latest commit (see the [Opengist docs](https://opengist.io/docs)). Because this raw-route behaviour is instance-specific, **verify it after upgrading Opengist** by creating a shared session and opening the link in a fresh browser — if your version doesn't accept `HEAD` on the raw route, share links will 404.
 - Set `PI_SHARE_VIEWER_URL` to a custom (non-pi.dev) viewer to instead build a `<viewer>#<gistPageUrl>` link that a self-hosted viewer can render (see [Custom viewer](#custom-viewer)).
@@ -811,35 +932,61 @@ For complex, multi-step tasks that generate a lot of context (e.g. large code re
     auto_compaction: true
 ```
 
+### Prompt Cache Warming
+
+Providers expire prompt-cache entries after a period of inactivity, so a pause — for example a long tool execution in the middle of a code review — makes the next provider request pay full input price again. Cache warming re-sends the last request with a one-token output budget shortly before the cache entry expires, keeping the (much cheaper) cached prefix alive.
+
+The SDK's `streaming` mode (the default) protects prefixes during long tool executions. Set `cache_warming: idle` to also keep caches warm between prompts — useful when the action processes multiple comment-triggered prompts in one job. Refreshes are billed as a cache read plus one output token and only fire when the expected avoided cache-miss cost exceeds the refresh cost, so they never run at a loss:
+
+```yaml
+- uses: shaftoe/pi-coding-agent-action@v2
+  with:
+    github_token: ${{ secrets.GITHUB_TOKEN }}
+    provider: anthropic
+    model: claude-sonnet-4-6
+    token: ${{ secrets.ANTHROPIC_API_KEY }}
+    cache_warming: idle
+```
+
+Set `cache_warming: off` to disable warming entirely. Warming requires a known cache lifetime for the model (built in for direct Anthropic; custom models can declare `promptCache` in `models.json`).
+
 ## Inputs
 
-| Input | Description | Required | Default |
-|-------|-------------|----------|---------|
-| `auto_compaction` | Enable automatic context compaction when the conversation grows too large for the model's context window. Pi summarizes older messages to free up context space | No | `false` |
-| `base_url` | Optional override for the provider base URL (e.g., to route traffic through a proxy or use an OpenAI-compatible gateway) | No | - |
-| `branch_name_template` | Template for auto-generated branch names in `create_pull_request`. Supports variables: `{number}` (issue/PR number), `{timestamp}` (epoch ms), `{title}` (slugified PR title). Default: `pi/issue{number}-{timestamp}` | No | - |
-| `diff_ignore_patterns` | Space-separated list of file patterns to exclude from PR diffs by default (e.g. `dist/ package-lock.json`). The agent can still provide additional patterns at call time | No | - |
-| `diff_max_bytes` | Maximum diff size in bytes returned by the `get_pr_diff` tool | No | `102400` |
-| `diff_max_lines` | Maximum number of diff lines returned by the `get_pr_diff` tool | No | `1000` |
-| `export_session_html` | Export the session as a self-contained HTML file. Auto-enabled when `share_session` is true | No | `false` |
-| `export_session_jsonl` | Export the session as a JSONL file (one JSON object per line) for programmatic consumption | No | `false` |
-| `extensions` | Custom Pi extensions to load (one per line). Supports npm packages (npm:package-name), git repos (git:github.com/user/repo), or local file paths | No | - |
-| `github_token` | GitHub token for API access. The default `GITHUB_TOKEN` works for all standard operations; to use `share_session`, provide a PAT/App token with gist scope instead | Yes | - |
-| `load_builtin_extensions` | Whether to load built-in GitHub tools (see [Custom Tools](#custom-tools) for the full list) | No | `true` |
-| `loaded_tools` | Controls which tools are available in the session. Defaults to `all`. Accepts a list of tool names (one per line) to load — unknown names cause the run to fail early | No | `all` |
-| `model` | Model to use (e.g., gpt-5.4, gpt-4o, gemini-2.5-pro) | Yes | - |
-| `platform` | Git hosting platform the action is running on: `github` (default), `codeberg`, `forgejo`, or `gitea` (alias for `forgejo`). Determines platform-specific behaviour such as the action-run URL format in the "View action run" footer. The platform is **no longer auto-detected** from the server URL — set it explicitly when running on Forgejo/Codeberg/Gitea (e.g. `platform: forgejo`) | No | `github` |
-| `pr_number` | Pull request number to target. Use with `workflow_dispatch` to run the agent on a specific PR without a triggering event. When set, the action fetches PR context from the API and targets all operations at the specified PR | No | - |
-| `prompt` | Optional prompt to send to the agent (skips comment extraction) | No | - |
-| `provider` | LLM provider (openai, google, anthropic, amazon-bedrock, etc.) | Yes | - |
-| `share_session` | Share the session like pi's `/share` command: upload the exported HTML to a gist and surface a viewer link. Uses GitHub Gists by default (`share_gist_provider: github`) or a self-hosted Opengist instance. Auto-enables `export_session_html` | No | `false` |
-| `share_gist_provider` | Storage backend for `share_session`: `github` (GitHub Gists + pi.dev viewer) or `opengist` (self-hosted instance; requires `share_gist_api_url`) | No | `github` |
-| `share_gist_api_url` | API URL for the share gist provider. Required for `opengist` (e.g. `https://gist.l3x.in/api/gists`); optional override for `github` | No | - |
-| `share_gist_token` | Token used to create the shared gist. Opengist access token (`og_…`, `gist:write` scope) for `opengist` (required — no `github_token` fallback); optional GitHub PAT for the `github` provider (falls back to `github_token`) | No | - |
-| `server_url` | Override the forge server URL (e.g. `https://git.example.com`) when the runner-advertised `GITHUB_SERVER_URL` points at an internally-reachable host (e.g. `http://localhost:3000` on a Forgejo runner behind Docker). Affects user-facing links (commits, PRs, action runs) only — the API client keeps using the runner's `GITHUB_API_URL`, and platform selection is controlled by the `platform` input. | No | - |
-| `thinking_level` | Model thinking level | No | off |
-| `token` | Provider API token. Required for most providers, but can be omitted when using providers that support alternative auth mechanisms (e.g., `google-vertex` with Application Default Credentials) | No | - |
-| `trigger` | Trigger phrase used to invoke the action | No | /pi  |
+| Input                          | Description                                                                                                                                                                                                                                                                                                                                                                                                 | Required | Default                   |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------------- |
+| `auto_compaction`              | Enable automatic context compaction when the conversation grows too large for the model's context window. Pi summarizes older messages to free up context space                                                                                                                                                                                                                                             | No       | `false`                   |
+| `base_url`                     | Optional override for the provider base URL (e.g., to route traffic through a proxy or use an OpenAI-compatible gateway)                                                                                                                                                                                                                                                                                    | No       | -                         |
+| `cache_warming`                | Prompt cache-warming mode: `off`, `streaming` (protect cache prefixes during long tool executions), or `idle` (also refresh between prompts). Refreshes cost a cache read + one output token and only fire when expected savings exceed the cost                                                                                                                                                            | No       | `streaming` (SDK default) |
+| `collapse_intermediate_output` | Fold the agent's intermediate messages (all but the last) in the posted comment under a collapsible `<details>` block, so only the final output renders expanded. The `response` output carries the same body                                                                                                                                                                                               | No       | `false`                   |
+| `branch_name_template`         | Template for auto-generated branch names in `create_pull_request`. Supports variables: `{number}` (issue/PR number), `{timestamp}` (epoch ms), `{title}` (slugified PR title). Default: `pi/issue{number}-{timestamp}`                                                                                                                                                                                      | No       | -                         |
+| `diff_ignore_patterns`         | Space-separated list of file patterns to exclude from PR diffs by default (e.g. `dist/ package-lock.json`). The agent can still provide additional patterns at call time                                                                                                                                                                                                                                    | No       | -                         |
+| `diff_max_bytes`               | Maximum diff size in bytes returned by the `get_pr_diff` tool                                                                                                                                                                                                                                                                                                                                               | No       | `102400`                  |
+| `diff_max_lines`               | Maximum number of diff lines returned by the `get_pr_diff` tool                                                                                                                                                                                                                                                                                                                                             | No       | `1000`                    |
+| `enable_codemode`              | Enable the built-in `codemode` tool: the model runs JavaScript that orchestrates tools in parallel and can reduce large results before they reach the model. Also auto-activated by `codemode`-exposure MCP servers                                                                                                                                                                                         | No       | `false`                   |
+| `enable_tool_search`           | Enable the built-in `tool_search` tool, which loads `deferred`-exposure tools (typically MCP servers) on demand. Also auto-activated by `deferred`-exposure MCP servers                                                                                                                                                                                                                                     | No       | `false`                   |
+| `export_session_html`          | Export the session as a self-contained HTML file. Auto-enabled when `share_session` is true                                                                                                                                                                                                                                                                                                                 | No       | `false`                   |
+| `export_session_jsonl`         | Export the session as a JSONL file (one JSON object per line) for programmatic consumption                                                                                                                                                                                                                                                                                                                  | No       | `false`                   |
+| `extensions`                   | Custom Pi extensions to load (one per line). Supports npm packages (npm:package-name), git repos (git:github.com/user/repo), or local file paths                                                                                                                                                                                                                                                            | No       | -                         |
+| `github_token`                 | GitHub token for API access. The default `GITHUB_TOKEN` works for all standard operations; to use `share_session`, provide a PAT/App token with gist scope instead                                                                                                                                                                                                                                          | Yes      | -                         |
+| `load_builtin_extensions`      | Whether to load built-in GitHub tools (see [Custom Tools](#custom-tools) for the full list)                                                                                                                                                                                                                                                                                                                 | No       | `true`                    |
+| `loaded_tools`                 | Controls which tools are available in the session. Defaults to `all`. Accepts a list of tool names (one per line) to load — unknown names cause the run to fail early                                                                                                                                                                                                                                       | No       | `all`                     |
+| `mcp_servers`                  | MCP servers to connect, as JSON. Either a bare map (`{"name": {"command": ...}}` / `{"name": {"url": ...}}`) or the `mcp.json` shape (`{"mcpServers": {...}, "autoEnableCodemode": true}`). `headers`/`env` values may use `${NAME}` env references                                                                                                                                                         | No       | -                         |
+| `model`                        | Model to use (e.g., gpt-5.4, gpt-4o, gemini-2.5-pro)                                                                                                                                                                                                                                                                                                                                                        | Yes      | -                         |
+| `platform`                     | Git hosting platform the action is running on: `github` (default), `codeberg`, `forgejo`, or `gitea` (alias for `forgejo`). Determines platform-specific behaviour such as the action-run URL format in the "View action run" footer. The platform is **no longer auto-detected** from the server URL — set it explicitly when running on Forgejo/Codeberg/Gitea (e.g. `platform: forgejo`)                 | No       | `github`                  |
+| `pr_number`                    | Pull request number to target. Use with `workflow_dispatch` to run the agent on a specific PR without a triggering event. When set, the action fetches PR context from the API and targets all operations at the specified PR                                                                                                                                                                               | No       | -                         |
+| `prompt`                       | Optional prompt to send to the agent (skips comment extraction)                                                                                                                                                                                                                                                                                                                                             | No       | -                         |
+| `provider`                     | LLM provider (openai, google, anthropic, amazon-bedrock, etc.)                                                                                                                                                                                                                                                                                                                                              | Yes      | -                         |
+| `refresh_model_catalog`        | Refresh the provider's model catalog from pi.dev at startup so models newer than the bundled SDK resolve. Set to `false` to skip the network round-trip and shorten boot time (the bundled model list is used instead)                                                                                                                                                                                      | No       | `true`                    |
+| `share_session`                | Share the session like pi's `/share` command: upload the exported HTML to a gist and surface a viewer link. Uses GitHub Gists by default (`share_gist_provider: github`) or a self-hosted Opengist instance. Auto-enables `export_session_html`                                                                                                                                                             | No       | `false`                   |
+| `share_gist_provider`          | Storage backend for `share_session`: `github` (GitHub Gists + pi.dev viewer) or `opengist` (self-hosted instance; requires `share_gist_api_url`)                                                                                                                                                                                                                                                            | No       | `github`                  |
+| `share_gist_api_url`           | API URL for the share gist provider. Required for `opengist` (e.g. `https://gist.l3x.in/api/gists`); optional override for `github`                                                                                                                                                                                                                                                                         | No       | -                         |
+| `share_gist_token`             | Token used to create the shared gist. Opengist access token (`og_…`, `gist:write` scope) for `opengist` (required — no `github_token` fallback); optional GitHub PAT for the `github` provider (falls back to `github_token`)                                                                                                                                                                               | No       | -                         |
+| `share_gist_expiration`        | Time-to-live for shared gists (`opengist` provider only): `1hour`, `12hours`, `1day`, `7days`, `15days`, or `never`. Defaults to `7days`                                                                                                                                                                                                                                                                    | No       | `7days`                   |
+| `server_url`                   | Override the forge server URL (e.g. `https://git.example.com`) when the runner-advertised `GITHUB_SERVER_URL` points at an internally-reachable host (e.g. `http://localhost:3000` on a Forgejo runner behind Docker). Affects user-facing links (commits, PRs, action runs) only — the API client keeps using the runner's `GITHUB_API_URL`, and platform selection is controlled by the `platform` input. | No       | -                         |
+| `thinking_level`               | Model thinking level                                                                                                                                                                                                                                                                                                                                                                                        | No       | off                       |
+| `token`                        | Provider API token. Required for most providers, but can be omitted when using providers that support alternative auth mechanisms (e.g., `google-vertex` with Application Default Credentials)                                                                                                                                                                                                              | No       | -                         |
+| `trigger`                      | Trigger phrase used to invoke the action                                                                                                                                                                                                                                                                                                                                                                    | No       | /pi                       |
+| `update_comment`               | Whether to update/overwrite the bot's previous comment on the issue/PR instead of creating a new one. Useful for reducing noise on incremental commits (e.g. auto-review on `pull_request: [opened, synchronize]`)                                                                                                                                                                                          | No       | `false`                   |
 
 Refer to [Pi documentation](https://pi.dev/docs/latest) for the current list of supported providers / models / etc.
 
@@ -847,19 +994,19 @@ Refer to [Pi documentation](https://pi.dev/docs/latest) for the current list of 
 
 The action exposes the following outputs, which can be consumed by downstream steps or jobs:
 
-| Output | Description | Example |
-|--------|-------------|----------|
-| `cost` | Cost of the invocation in USD (omitted if unavailable) | `0.042` |
-| `duration_seconds` | Wall-clock duration of agent execution in seconds | `12.7` |
-| `gist_id` | ID of the gist holding the shared session HTML — a GitHub Gist ID or Opengist UUID (when `share_session` succeeds) | `abc123def456` |
-| `gist_url` | Gist page URL — GitHub Gist or Opengist (when `share_session` succeeds) | `https://gist.github.com/bot/abc123def456` |
-| `input_tokens` | Number of input tokens consumed (omitted if unavailable) | `1500` |
-| `output_tokens` | Number of output tokens generated (omitted if unavailable) | `800` |
-| `response` | The main agent response text (or error message on failure) | `Here is the fix for the bug...` |
-| `session_html_path` | Path to the exported session HTML file (when `export_session_html` is enabled, or when `share_session` is enabled) | `/tmp/pi-session-html/session.html` |
-| `session_jsonl_path` | Path to the exported session JSONL file (when `export_session_jsonl` is enabled) | `/tmp/pi-session-jsonl/session.jsonl` |
-| `share_url` | Shareable session link. GitHub provider: a viewer link (`https://pi.dev/session/#<gistId>`, or `<PI_SHARE_VIEWER_URL>#<gistId>` when the env var is set). Opengist provider: a self-rendering raw-HTML URL on the instance (or `<viewer>#<gistPageUrl>` when `PI_SHARE_VIEWER_URL` points at a custom viewer). When `share_session` succeeds | `https://pi.dev/session/#abc123def456` |
-| `success` | Whether the agent completed successfully (`true` / `false`) | `true` |
+| Output               | Description                                                                                                                                                                                                                                                                                                                                  | Example                                    |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `cost`               | Cost of the invocation in USD (omitted if unavailable)                                                                                                                                                                                                                                                                                       | `0.042`                                    |
+| `duration_seconds`   | Wall-clock duration of agent execution in seconds                                                                                                                                                                                                                                                                                            | `12.7`                                     |
+| `gist_id`            | ID of the gist holding the shared session HTML — a GitHub Gist ID or Opengist UUID (when `share_session` succeeds)                                                                                                                                                                                                                           | `abc123def456`                             |
+| `gist_url`           | Gist page URL — GitHub Gist or Opengist (when `share_session` succeeds)                                                                                                                                                                                                                                                                      | `https://gist.github.com/bot/abc123def456` |
+| `input_tokens`       | Number of input tokens consumed (omitted if unavailable)                                                                                                                                                                                                                                                                                     | `1500`                                     |
+| `output_tokens`      | Number of output tokens generated (omitted if unavailable)                                                                                                                                                                                                                                                                                   | `800`                                      |
+| `response`           | The main agent response text (or error message on failure). Identical to the posted comment body — with `collapse_intermediate_output`, intermediate messages appear inside a `<details>` block                                                                                                                                              | `Here is the fix for the bug...`           |
+| `session_html_path`  | Path to the exported session HTML file (when `export_session_html` is enabled, or when `share_session` is enabled)                                                                                                                                                                                                                           | `/tmp/pi-session-html/session.html`        |
+| `session_jsonl_path` | Path to the exported session JSONL file (when `export_session_jsonl` is enabled)                                                                                                                                                                                                                                                             | `/tmp/pi-session-jsonl/session.jsonl`      |
+| `share_url`          | Shareable session link. GitHub provider: a viewer link (`https://pi.dev/session/#<gistId>`, or `<PI_SHARE_VIEWER_URL>#<gistId>` when the env var is set). Opengist provider: a self-rendering raw-HTML URL on the instance (or `<viewer>#<gistPageUrl>` when `PI_SHARE_VIEWER_URL` points at a custom viewer). When `share_session` succeeds | `https://pi.dev/session/#abc123def456`     |
+| `success`            | Whether the agent completed successfully (`true` / `false`)                                                                                                                                                                                                                                                                                  | `true`                                     |
 
 > [!WARNING]
 > Tokens and cost outputs are only set when the underlying provider returns session statistics. They will be absent for providers that don't report token usage.
@@ -868,15 +1015,42 @@ The action exposes the following outputs, which can be consumed by downstream st
 
 The action extends Pi with the following built-in GitHub tools:
 
-| Tool | Description |
-|------|-------------|
-| `create_pull_request_review` | Creates a pull request review with a summary body, inline comments anchored to specific diff lines, or both. Posts a GitHub Pull Request Review using the `pulls.createReview` API. Supports summary-only reviews, multi-line comments, diff side selection (LEFT/RIGHT), and review events (COMMENT, APPROVE, REQUEST_CHANGES). |
-| `create_pull_request` | Creates a new pull request by detecting file changes, creating a branch, committing changes via GitHub API, and opening the PR. Supports `dry_run` mode for testing without actual PR creation. |
-| `get_ci_status` | Checks the CI/CD status for a pull request or commit ref. Returns both check runs and workflow runs with their statuses, conclusions, and URLs. Accepts optional `pull_number`, `ref`, `status`, and `conclusion` filters. For failed workflow runs, use the returned `run_id` with `get_workflow_run_logs` to fetch detailed job logs. |
-| `get_issue_or_pr_thread` | Retrieves the full thread of an issue or pull request including title, body, state, labels, branch info (for PRs), all comments, and review comments (inline comments on specific lines of the diff) for PRs. Useful for understanding the full context before making changes. |
-| `get_pr_diff` | Fetches the diff of a pull request on demand. Useful when the agent needs to understand what changed in a PR, e.g. for code reviews or addressing review feedback. Supports configurable `max_lines` truncation (default: 1000), max byte size cap (default: 100KB), and ignore patterns to filter out noisy paths. |
-| `get_workflow_run_logs` | Fetches job logs for a specific GitHub Actions workflow run to diagnose CI failures. Lists all jobs for a run and downloads their logs, truncated to 50KB by default (configurable via `max_bytes`). |
-| `update_pull_request` | Updates an existing pull request by pushing new commits to the PR branch and optionally updating the title and/or description. Supports `dry_run` mode for testing without actual modifications. |
+| Tool                         | Description                                                                                                                                                                                                                                                                                                                                                                     |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_pull_request_review` | Creates a pull request review with a summary body, inline comments anchored to specific diff lines, or both. Posts a GitHub Pull Request Review using the `pulls.createReview` API. Supports summary-only reviews, multi-line comments, diff side selection (LEFT/RIGHT), and review events (COMMENT, APPROVE, REQUEST_CHANGES).                                                |
+| `create_pull_request`        | Creates a new pull request by detecting file changes, creating a branch, committing changes via GitHub API, and opening the PR. Supports `dry_run` mode for testing without actual PR creation. If there are insufficient rights to push to the repository, it will open a PR from its own fork. The tool creates the fork automatically on first use and reuses it afterwards. |
+| `get_ci_status`              | Checks the CI/CD status for a pull request or commit ref. Returns both check runs and workflow runs with their statuses, conclusions, and URLs. Accepts optional `pull_number`, `ref`, `status`, and `conclusion` filters. For failed workflow runs, use the returned `run_id` with `get_workflow_run_logs` to fetch detailed job logs.                                         |
+| `get_issue_or_pr_thread`     | Retrieves the full thread of an issue or pull request including title, body, state, labels, branch info (for PRs), all comments, and review comments (inline comments on specific lines of the diff) for PRs. Useful for understanding the full context before making changes.                                                                                                  |
+| `get_pr_diff`                | Fetches the diff of a pull request on demand. Useful when the agent needs to understand what changed in a PR, e.g. for code reviews or addressing review feedback. Supports configurable `max_lines` truncation (default: 1000), max byte size cap (default: 100KB), and ignore patterns to filter out noisy paths.                                                             |
+| `get_workflow_run_logs`      | Fetches job logs for a specific GitHub Actions workflow run to diagnose CI failures. Downloads logs for all jobs, or a single job via optional `job_id` (the ID after `/job/` in the Actions URL). The job must belong to `run_id`. Logs are truncated to 50KB by default (configurable via `max_bytes`); a selected job gets the full budget.                                  |
+| `parse_actions_url`          | Parses a GitHub Actions run or job URL into `owner`, `repo`, `run_id`, and nullable `job_id` for `get_workflow_run_logs`. Local-only: makes no network requests and does not verify existence or access. Accepts the configured GitHub server (including Enterprise); rejects other hosts and Forgejo/Codeberg URLs, whose run numbers may not be API IDs.                      |
+| `summarize_text`             | Summarizes very long text (CI logs, large threads, file dumps) with a separate one-shot LLM call using the current session model, returning only the summary — keeping the raw text out of the conversation context. Accepts `text`, an optional `focus` instruction, and `max_words`.                                                                                          |
+| `update_pull_request`        | Updates an existing pull request by pushing new commits to the PR branch (in the fork for fork-based PRs, in the repository otherwise) and optionally updating the title and/or description. Supports `dry_run` mode for testing without actual modifications.                                                                                                                  |
+
+For example, call `parse_actions_url` with:
+
+```json
+{
+  "url": "https://github.com/foo/bar/actions/runs/45398608466/job/138465401032"
+}
+```
+
+Its structured result is:
+
+```json
+{
+  "owner": "foo",
+  "repo": "bar",
+  "run_id": 45398608466,
+  "job_id": 138465401032
+}
+```
+
+Pass these fields to `get_workflow_run_logs`, adding `"max_bytes": null` for
+its default budget. A run-only URL returns `"job_id": null`, so the logs tool
+fetches all jobs. Query strings, fragments, and a trailing slash are ignored;
+IDs must be positive safe integers. Embedded URL credentials are rejected.
+The parser does not change the configured API host.
 
 > [!TIP]
 > Set `load_builtin_extensions` input to `false` to disable custom tool auto loading.
@@ -897,7 +1071,7 @@ On the other hand that's true for almost everything which is offered by the Acti
 
 This project goal is exactly that: to provide a short list of (opt-out) **opinionated default features** for interacting with and executing Pi agent sessions inside CI/CD environments compatible with GitHub API.
 
-For all the rest you're free and encouraged to just configure the action environment as you would your *local* Pi instance, e.g. adding files to `~/.pi/agent/`, environment variables, etc., and more generally to compose workflow pipelines around this action's inputs and outputs to fullfill your specific needs.
+For all the rest you're free and encouraged to just configure the action environment as you would your _local_ Pi instance, e.g. adding files to `~/.pi/agent/`, environment variables, etc., and more generally to compose workflow pipelines around this action's inputs and outputs to fullfill your specific needs.
 
 Refer to [the official Pi documentation](https://pi.dev/docs/latest) to learn how to tweak Pi to best fit your needs.
 
@@ -922,6 +1096,7 @@ pnpm run validate
 ```
 
 This runs:
+
 - Code formatting (Prettier)
 - Linting (ESLint)
 - Type checking (TypeScript)

@@ -14,7 +14,7 @@ import {
   generatePullRequestBody,
 } from '@alexanderfortin/pi-platform-github';
 import type { GitHubModuleDeps } from '@alexanderfortin/pi-platform-github';
-import { setupGitRepo, cleanupGitRepo, isolateGitConfig } from './helpers/git-repo';
+import { setupGitRepo, cleanupGitRepo, isolateGitConfig, rejectPushes } from './helpers/git-repo';
 
 // Isolate git ops from the host's global/system config (see isolateGitConfig).
 isolateGitConfig();
@@ -453,5 +453,221 @@ describe('createPullRequest — non-permission errors are re-thrown', () => {
     expect(result.details.prCreated).toBe(false);
     expect(result.details.compareUrl).toBeDefined();
     expect(result.content[0]!.text).toContain("Can't read pulls");
+  });
+});
+
+describe('createPullRequest — app installation token pushes to origin (#432)', () => {
+  // A GitHub App installation token with `contents: write` can push, but
+  // `GET /user` answers 403 and `GET /repos/{owner}/{repo}` reports every
+  // permission as false. The branch must go to `origin` without any fork
+  // API call, and a same-repository PR is opened with a plain head.
+  function createInstallationTokenDeps(workspace: string) {
+    return {
+      octokit: {
+        rest: {
+          users: {
+            getAuthenticated: vi.fn(() =>
+              Promise.reject(
+                Object.assign(new Error('Resource not accessible by integration'), {
+                  status: 403,
+                })
+              )
+            ),
+          },
+          pulls: {
+            create: vi.fn(() =>
+              Promise.resolve({
+                data: {
+                  number: 77,
+                  html_url: 'https://github.com/alex/ansible/pull/77',
+                  head: { ref: 'pi/issue18-1234567890' },
+                  base: { ref: 'master' },
+                },
+              })
+            ),
+          },
+          repos: {
+            get: vi.fn(() =>
+              Promise.resolve({
+                data: {
+                  default_branch: 'master',
+                  permissions: {
+                    admin: false,
+                    maintain: false,
+                    pull: false,
+                    push: false,
+                    triage: false,
+                  },
+                },
+              })
+            ),
+            createFork: vi.fn(),
+          },
+        },
+      } as any,
+      context: {
+        repo: { owner: 'alex', repo: 'ansible' },
+        issue: { number: 18 },
+        eventName: 'issue_comment',
+        payload: { repository: { default_branch: 'master' } },
+        serverUrl: 'https://github.com',
+        runId: 1,
+        runNumber: 1,
+        workspace,
+      },
+      logger: {
+        debug: vi.fn(() => {}),
+        info: vi.fn(() => {}),
+        warning: vi.fn(() => {}),
+        notice: vi.fn(() => {}),
+        error: vi.fn(() => {}),
+      },
+    } as unknown as GitHubModuleDeps;
+  }
+
+  let repo: ReturnType<typeof setupGitRepo>;
+
+  beforeEach(() => {
+    repo = setupGitRepo();
+    if (repo) {
+      fs.writeFileSync(path.join(repo.workspace, 'new-file.txt'), 'hello world');
+    }
+  });
+
+  afterEach(() => {
+    if (repo) {
+      cleanupGitRepo(repo.workspace);
+    }
+  });
+
+  test('pushes to origin and opens a same-repository PR without fork API calls', async () => {
+    if (!repo) {
+      return;
+    }
+    const deps = createInstallationTokenDeps(repo.workspace);
+    const result = await createPullRequest(deps, { title: 'Fix podman prune' });
+
+    expect(result.details.prCreated).toBe(true);
+    expect(result.details.pullRequestNumber).toBe(77);
+    expect(result.details.pullRequestUrl).toBe('https://github.com/alex/ansible/pull/77');
+    expect(result.details.forkOwner).toBeUndefined();
+    expect(result.details.forkRepo).toBeUndefined();
+
+    expect(deps.octokit.rest.users.getAuthenticated).not.toHaveBeenCalled();
+    expect(deps.octokit.rest.repos.createFork).not.toHaveBeenCalled();
+
+    // Same-repository head: plain branch name, not "owner:branch"
+    expect(deps.octokit.rest.pulls.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: 'alex',
+        repo: 'ansible',
+        head: expect.stringMatching(/^pi\/issue18-\d+$/),
+      })
+    );
+
+    const { execSync } = await import('node:child_process');
+    const branches = execSync('git branch', { cwd: repo.remoteDir, encoding: 'utf-8' });
+    expect(branches).toContain('pi/issue18-');
+  });
+});
+
+describe('createPullRequest — push refused by origin', () => {
+  function createRefusedPushDeps(workspace: string) {
+    return {
+      octokit: {
+        rest: {
+          users: {
+            getAuthenticated: vi.fn(() => Promise.resolve({ data: { login: 'sam' } })),
+          },
+          pulls: { create: vi.fn() },
+          repos: {
+            // No fork of alex/ansible exists under sam yet.
+            get: vi.fn(() =>
+              Promise.reject(Object.assign(new Error('Not Found'), { status: 404 }))
+            ),
+            createFork: vi.fn(() =>
+              Promise.reject(Object.assign(new Error('Forbidden'), { status: 403 }))
+            ),
+          },
+        },
+      } as any,
+      context: {
+        repo: { owner: 'alex', repo: 'ansible' },
+        issue: { number: 18 },
+        eventName: 'issue_comment',
+        payload: { repository: { default_branch: 'master' } },
+        serverUrl: 'https://github.com',
+        runId: 1,
+        runNumber: 1,
+        workspace,
+      },
+      logger: {
+        debug: vi.fn(() => {}),
+        info: vi.fn(() => {}),
+        warning: vi.fn(() => {}),
+        notice: vi.fn(() => {}),
+        error: vi.fn(() => {}),
+      },
+    } as unknown as GitHubModuleDeps;
+  }
+
+  let repo: ReturnType<typeof setupGitRepo>;
+
+  beforeEach(() => {
+    repo = setupGitRepo();
+    if (repo) {
+      fs.writeFileSync(path.join(repo.workspace, 'new-file.txt'), 'hello world');
+    }
+  });
+
+  afterEach(() => {
+    if (repo) {
+      cleanupGitRepo(repo.workspace);
+    }
+  });
+
+  test.each([
+    'Permission to alex/ansible.git denied to sam.',
+    "fatal: unable to access 'https://github.com/alex/ansible.git/': The requested URL returned error: 403",
+  ])(
+    'a permission refusal tries to create a fork and surfaces the actionable error: %s',
+    async refusal => {
+      if (!repo) {
+        return;
+      }
+      rejectPushes(repo.remoteDir, refusal);
+      const deps = createRefusedPushDeps(repo.workspace);
+
+      const message = await createPullRequest(deps, { title: 'Fix bug' }).then(
+        () => '',
+        (error: Error) => error.message
+      );
+      expect(message).toContain('origin refused the push (');
+      expect(message).toContain(refusal);
+      expect(message).toMatch(
+        /opening the pull request from a fork failed: .*Failed to create a fork of "alex\/ansible".*Fork-based pull requests require a token that can create forks/s
+      );
+      expect(message).toMatch(/The changes are committed on local branch "pi\/issue18-[^"]+"\.$/);
+      expect(deps.octokit.rest.repos.createFork).toHaveBeenCalledWith({
+        owner: 'alex',
+        repo: 'ansible',
+      });
+      expect(deps.octokit.rest.pulls.create).not.toHaveBeenCalled();
+    }
+  );
+
+  test('a refusal that is not about permission is re-thrown without fork API calls', async () => {
+    if (!repo) {
+      return;
+    }
+    rejectPushes(repo.remoteDir, 'Branch names must match the team policy.');
+    const deps = createRefusedPushDeps(repo.workspace);
+
+    await expect(createPullRequest(deps, { title: 'Fix bug' })).rejects.toThrow(
+      /Failed to create pull request: .*Branch names must match the team policy\./s
+    );
+    expect(deps.octokit.rest.users.getAuthenticated).not.toHaveBeenCalled();
+    expect(deps.octokit.rest.repos.createFork).not.toHaveBeenCalled();
+    expect(deps.octokit.rest.pulls.create).not.toHaveBeenCalled();
   });
 });

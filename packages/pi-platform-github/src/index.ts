@@ -49,7 +49,16 @@ export {
 } from './reactions';
 
 // Comment creation functions (used by run.ts)
-export { createFinalComment, formatExecutionTime, formatNumber } from './comments';
+export {
+  createFinalComment,
+  updateBotComment,
+  findPreviousBotComment,
+  updateBotReviewComment,
+  findPreviousBotReviewComment,
+  type CommentRef,
+  formatExecutionTime,
+  formatNumber,
+} from './comments';
 
 // Tool implementations (used by git-adapter and provider)
 export {
@@ -113,16 +122,30 @@ export { getWorkflowRunLogs } from './tools/get-workflow-run-logs';
 export {
   commitAndPushBranch,
   appendCoAuthoredBy,
+  createGit,
   getNoreplyEmail,
   hasLocalChanges,
   workspaceHasChanges,
   ensureGitIdentity,
   getWorkspaceChangePaths,
   checkoutExistingBranch,
+  ensureRemote,
   createLogger,
+  // Fork management (fork-based pull requests)
+  buildForkRemoteUrl,
+  ensureFork,
+  getAuthenticatedLogin,
+  resolveForkRemoteUrl,
+  waitForForkReady,
 } from './git';
 
-export type { CommitAndPushOptions, WorkspaceChangePaths, GitIdentityOptions } from './git';
+export type {
+  CommitAndPushOptions,
+  WorkspaceChangePaths,
+  GitIdentityOptions,
+  ForkInfo,
+  WaitForForkReadyOptions,
+} from './git';
 
 // GitHub API token resolution (used by pi-cli + pi-action-bridge)
 export { resolveGitHubToken } from './auth';

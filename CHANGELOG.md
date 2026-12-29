@@ -7,6 +7,136 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.32.0] - 2026-12-20
+
+### Added
+
+- add GitHubActions-URL parameter-parser tool (#440)
+
+### Changed
+
+- **deps**: bump dependencies, Pi sdk to v1.10.0
+- **deps**: bump dependencies, Pi sdk to v1.9.0
+- **deps**: bump Pi sdk to v1.8.0
+- **deps**: bump Pi sdk to v1.9.1
+
+### Fixed
+
+- **pi-orchestrator**: separate intermediate output regardless (#441)
+
+## [2.31.0] - 2026-11-28
+
+### Added
+
+- add opt-in folding for intermediate assistant messages (#437)
+- support job-specific workflow log retrieval (#438)
+
+### Changed
+
+- **deps**: bump all deps, Pi to v1.6.0
+- **deps**: bump deps, Pi to v1.7.0
+- **deps**: bump Pi to v1.6.1
+
+### Fixed
+
+- **package**: add marked-cjk-friendly.min.js to SDK vendor allowlist + build-time coverage assertion (#435)
+
+## [2.30.2] - 2026-11-12
+
+### Changed
+
+- **deps**: bump deps and Pi to v1.5.2
+- **deps**: bump deps, Pi sdk to v1.5.0
+- **deps**: bump Pi to v1.4.0
+
+### Fixed
+
+- **github**: try pushing to origin before forking (#433)
+
+## [2.30.1] - 2026-10-21
+
+### Changed
+
+- **deps**: bump Pi to v1.2.0, other deps
+- **deps**: bump Pi to v1.3.0
+- **deps**: lock file maintenance (#430)
+- **deps-dev**: update dependency @vitest/coverage-v8 to v5 (#426)
+- **deps**: update dependency simple-git to v4 [security] (#419)
+- **deps**: update dependency typebox to v1.3.36 (#422)
+- **deps-dev**: update devdependencies (#423)
+- **deps**: update pnpm to v12 (#429)
+
+### Fixed
+
+- **docs**: add Pi SDK version as readme badge
+- **ci**: enforce version sync
+
+## [2.30.0] - 2026-10-06
+
+### Added
+
+- **action**: add codemode, tool_search, and MCP server support (#418)
+- create PRs from a fork if insufficient permissions (#411)
+- **pi-orchestrator**: leverage pi 0.99 tool orchestration APIs
+
+### Changed
+
+- **deps**: bump deps, Pi to v1.0.4
+- **deps**: bump Pi sdk to v1.0.0
+- **deps**: bump Pi to v0.99.2
+- **deps**: bump Pi to v1.0.2
+- **deps**: bump Pi to v1.0.3
+
+## [2.29.1] - 2026-09-28
+
+### Changed
+
+- **deps**: bump Pi to v0.87.1
+
+### Fixed
+
+- add opt-out for model auto refresh
+- get_ci_status uses the current PR head by default (#417)
+- refresh model catalog from pi.dev at startup (#416)
+
+## [2.29.0] - 2026-09-22
+
+### Added
+
+- add cache_warming input and summarize_text tool
+
+### Changed
+
+- **deps**: bump Pi sdk to v0.87.0
+
+### Fixed
+
+- **README.md**: add checkout action to interactive workflow sample (#414)
+- **deps**: bump Pi sdk to v0.86.0, remove obsolete patchSDKLoaderSource
+- ensure yaml is properly formatted
+
+## [2.28.1] - 2026-09-15
+
+### Changed
+
+- **deps-ci**: bump github/codeql-action from 4.37.9 to 4.38.0 (#412)
+- **deps-dev**: bump vitest from 4.1.10 to 4.1.11 (#410)
+
+### Fixed
+
+- **opengist**: add default TTL for opengist uploads
+
+## [2.28.0] - 2026-09-08
+
+### Added
+
+- add update_comment input for opt-in bot comment overwrite (#403)
+
+### Changed
+
+- **deps-ci**: bump github/codeql-action from 4.37.7 to 4.37.9 (#407)
+- **deps**: bump Pi sdk to v0.85.1
+
 ## [2.27.1] - 2026-08-26
 
 ### Changed
@@ -651,7 +781,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README link corrections
 - Codecov action updated, removed double build
 
-[unreleased]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.27.1...HEAD
+[unreleased]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.32.0...HEAD
+[2.32.0]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.31.0...v2.32.0
+[2.31.0]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.30.2...v2.31.0
+[2.30.2]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.30.1...v2.30.2
+[2.30.1]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.30.0...v2.30.1
+[2.30.0]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.29.1...v2.30.0
+[2.29.1]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.29.0...v2.29.1
+[2.29.0]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.28.1...v2.29.0
+[2.28.1]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.28.0...v2.28.1
+[2.28.0]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.27.1...v2.28.0
 [2.27.1]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.27.0...v2.27.1
 [2.27.0]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.26.0...v2.27.0
 [2.26.0]: https://github.com/shaftoe/pi-coding-agent-action/compare/v2.25.1...v2.26.0

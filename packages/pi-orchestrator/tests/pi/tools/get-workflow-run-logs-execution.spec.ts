@@ -72,6 +72,48 @@ describe('get_workflow_run_logs tool - execution', () => {
     expect((getWorkflowRunLogs as any).mock.calls[0][0].run_id).toBe(999);
   });
 
+  test('execute forwards job_id and repository overrides to provider', async () => {
+    const getWorkflowRunLogs = vi.fn(async () => ({
+      content: [{ type: 'text' as const, text: 'Job logs fetched' }],
+      details: SAMPLE_WORKFLOW_LOGS,
+    }));
+    const tool = getWorkflowRunLogsToolFactory(createMockProvider({ getWorkflowRunLogs }));
+
+    await tool.execute(
+      'call-job',
+      { run_id: 100, job_id: 200, owner: 'foo', repo: 'bar', max_bytes: 10240 },
+      undefined,
+      undefined,
+      mockCtx
+    );
+
+    expect(getWorkflowRunLogs).toHaveBeenCalledWith({
+      run_id: 100,
+      job_id: 200,
+      owner: 'foo',
+      repo: 'bar',
+      max_bytes: 10240,
+    });
+  });
+
+  test.each([null, undefined])('execute omits absent job_id (%s)', async jobId => {
+    const getWorkflowRunLogs = vi.fn(async () => ({
+      content: [{ type: 'text' as const, text: 'Workflow run logs fetched' }],
+      details: SAMPLE_WORKFLOW_LOGS,
+    }));
+    const tool = getWorkflowRunLogsToolFactory(createMockProvider({ getWorkflowRunLogs }));
+
+    await tool.execute(
+      'call-all-jobs',
+      { run_id: 100, job_id: jobId },
+      undefined,
+      undefined,
+      mockCtx
+    );
+
+    expect(getWorkflowRunLogs).toHaveBeenCalledWith({ run_id: 100 });
+  });
+
   test('execute forwards max_bytes to provider', async () => {
     const getWorkflowRunLogs = vi.fn(async () => ({
       content: [{ type: 'text' as const, text: 'Workflow run logs fetched' }],
@@ -100,16 +142,20 @@ describe('get_workflow_run_logs tool - execution', () => {
     expect((getWorkflowRunLogs as any).mock.calls[0][0].max_bytes).toBeUndefined();
   });
 
-  test('execute propagates provider errors', async () => {
+  test('execute returns an isError result on provider errors', async () => {
     const getWorkflowRunLogs = vi.fn(async () => {
       throw new Error('Workflow run not found');
     });
     const provider = createMockProvider({ getWorkflowRunLogs }, providerOptions);
     const tool = getWorkflowRunLogsToolFactory(provider);
 
-    await expect(
-      tool.execute('call-error', { run_id: 100 }, undefined, undefined, mockCtx)
-    ).rejects.toThrow('Workflow run not found');
+    const result = await tool.execute('call-error', { run_id: 100 }, undefined, undefined, mockCtx);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]).toEqual({
+      type: 'text',
+      text: 'Tool execution failed: Workflow run not found',
+    });
+    expect(result.structuredContent).toEqual({ error: 'Workflow run not found' });
   });
 
   test('execute returns cancellation result when signal is aborted', async () => {

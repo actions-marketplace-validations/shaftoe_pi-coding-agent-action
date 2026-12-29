@@ -20,7 +20,7 @@ import { coreMock } from '../../../pi-orchestrator/tests/helpers/core-mock';
 // object — same object registerCoreMock() uses, so order doesn't matter.
 vi.mock('@actions/core', () => coreMock);
 
-import { gatherActionsConfig } from '../../src/adapters/config';
+import { gatherActionsConfig, parseGistExpiration } from '../../src/adapters/config';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -32,7 +32,7 @@ import { gatherActionsConfig } from '../../src/adapters/config';
 function mockCore(overrides: Record<string, string> = {}): void {
   const defaults: Record<string, string> = {
     provider: 'anthropic',
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     token: 'test-token',
     thinking_level: '',
     prompt: '',
@@ -97,6 +97,30 @@ describe('gatherActionsConfig', () => {
       const config = gatherActionsConfig();
       expect(config.autoCompaction).toBe(false);
     });
+
+    test('cacheWarming defaults to undefined (SDK default "streaming")', () => {
+      const config = gatherActionsConfig();
+      expect(config.cacheWarming).toBeUndefined();
+    });
+  });
+
+  describe('cache_warming parsing', () => {
+    test('parses cache_warming idle', () => {
+      mockCore({ cache_warming: 'idle' });
+      expect(gatherActionsConfig().cacheWarming).toBe('idle');
+    });
+
+    test('parses cache_warming case-insensitively and trims whitespace', () => {
+      mockCore({ cache_warming: '  OFF ' });
+      expect(gatherActionsConfig().cacheWarming).toBe('off');
+    });
+
+    test('warns and falls back to undefined on unknown value', () => {
+      mockCore({ cache_warming: 'aggressive' });
+      const config = gatherActionsConfig();
+      expect(config.cacheWarming).toBeUndefined();
+      expect(coreMock.warning).toHaveBeenCalledWith(expect.stringContaining('cache_warming'));
+    });
   });
 
   describe('boolean input parsing', () => {
@@ -118,6 +142,82 @@ describe('gatherActionsConfig', () => {
     test('parses auto_compaction true', () => {
       mockCore({ auto_compaction: 'true' });
       expect(gatherActionsConfig().autoCompaction).toBe(true);
+    });
+  });
+
+  describe('orchestration tools and MCP inputs', () => {
+    test('enable_codemode defaults to false and omits the key', () => {
+      expect(gatherActionsConfig().enableCodemode).toBeUndefined();
+    });
+
+    test('parses enable_codemode true', () => {
+      mockCore({ enable_codemode: 'true' });
+      expect(gatherActionsConfig().enableCodemode).toBe(true);
+    });
+
+    test('parses enable_tool_search true', () => {
+      mockCore({ enable_tool_search: 'true' });
+      expect(gatherActionsConfig().enableToolSearch).toBe(true);
+    });
+
+    test('omits MCP fields when mcp_servers is empty', () => {
+      mockCore({ mcp_servers: '' });
+      const config = gatherActionsConfig();
+      expect(config.mcpServers).toBeUndefined();
+      expect(config.mcpAutoEnableCodemode).toBeUndefined();
+    });
+
+    test('parses mcp_servers into a server map', () => {
+      mockCore({
+        mcp_servers: JSON.stringify({ docs: { url: 'https://example.com/mcp' } }),
+      });
+      expect(gatherActionsConfig().mcpServers).toEqual({
+        docs: { url: 'https://example.com/mcp' },
+      });
+    });
+
+    test('parses the mcp.json shape and forwards autoEnableCodemode', () => {
+      mockCore({
+        mcp_servers: JSON.stringify({
+          mcpServers: { docs: { url: 'https://example.com/mcp' } },
+          autoEnableCodemode: false,
+        }),
+      });
+      const config = gatherActionsConfig();
+      expect(config.mcpServers).toEqual({ docs: { url: 'https://example.com/mcp' } });
+      expect(config.mcpAutoEnableCodemode).toBe(false);
+    });
+
+    test('throws on malformed mcp_servers JSON', () => {
+      mockCore({ mcp_servers: '{not json' });
+      expect(() => gatherActionsConfig()).toThrow(/Invalid `mcp_servers` JSON/);
+    });
+
+    test('masks literal MCP header values, stdio env values, and OAuth client secrets', () => {
+      mockCore({
+        mcp_servers: JSON.stringify({
+          docs: {
+            url: 'https://example.com/mcp',
+            headers: { Authorization: 'Bearer abc123', 'X-Env': '${DOCS_TOKEN}' },
+          },
+          brave: {
+            command: 'npx',
+            env: { BRAVE_API_KEY: 'env-secret', REF_PATH: '${REF_PATH}' },
+          },
+          legacy: { command: 'server', oauth: { clientSecret: 'shh-secret' } },
+        }),
+      });
+      gatherActionsConfig();
+      expect(coreMock.setSecret).toHaveBeenCalledWith('Bearer abc123');
+      expect(coreMock.setSecret).toHaveBeenCalledWith('env-secret');
+      expect(coreMock.setSecret).toHaveBeenCalledWith('shh-secret');
+      expect(coreMock.setSecret).not.toHaveBeenCalledWith('${DOCS_TOKEN}');
+      expect(coreMock.setSecret).not.toHaveBeenCalledWith('${REF_PATH}');
+    });
+
+    test('rejects a server that sets both command and url', () => {
+      mockCore({ mcp_servers: JSON.stringify({ broken: { command: 'x', url: 'https://x' } }) });
+      expect(() => gatherActionsConfig()).toThrow(/both "command" and "url" set/);
     });
   });
 
@@ -249,6 +349,15 @@ describe('gatherActionsConfig', () => {
       expect(coreMock.setSecret).toHaveBeenCalledWith('ghp_secret');
     });
 
+    test('collapse_intermediate_output defaults to false (omitted from config)', () => {
+      expect(gatherActionsConfig().collapseIntermediateOutput).toBeUndefined();
+    });
+
+    test('parses collapse_intermediate_output true', () => {
+      mockCore({ collapse_intermediate_output: 'true' });
+      expect(gatherActionsConfig().collapseIntermediateOutput).toBe(true);
+    });
+
     test('does not call setSecret when github_token is empty', () => {
       mockCore({ github_token: '' });
       gatherActionsConfig();
@@ -293,6 +402,41 @@ describe('gatherActionsConfig', () => {
       const config = gatherActionsConfig();
       expect(config.shareGistToken).toBe('og_secret');
       expect(coreMock.setSecret).toHaveBeenCalledWith('og_secret');
+    });
+
+    test('share_gist_expiration defaults to undefined (provider applies 7days)', () => {
+      expect(gatherActionsConfig().shareGistExpiration).toBeUndefined();
+    });
+
+    test('parses share_gist_expiration (case-insensitive, trimmed)', () => {
+      mockCore({ share_gist_expiration: '  1DAY ' });
+      expect(gatherActionsConfig().shareGistExpiration).toBe('1day');
+    });
+
+    test('accepts the never preset', () => {
+      mockCore({ share_gist_expiration: 'never' });
+      expect(gatherActionsConfig().shareGistExpiration).toBe('never');
+    });
+
+    test('drops an unknown share_gist_expiration and warns', () => {
+      mockCore({ share_gist_expiration: '2weeks' });
+      expect(gatherActionsConfig().shareGistExpiration).toBeUndefined();
+      expect(coreMock.warning).toHaveBeenCalledWith(
+        expect.stringMatching(/Unknown share_gist_expiration "2weeks".*7days/)
+      );
+    });
+
+    test('does not warn for a recognised share_gist_expiration', () => {
+      mockCore({ share_gist_expiration: '15days' });
+      gatherActionsConfig();
+      expect(coreMock.warning).not.toHaveBeenCalled();
+    });
+
+    test('parseGistExpiration returns undefined for empty/unknown input', () => {
+      expect(parseGistExpiration('')).toBeUndefined();
+      expect(parseGistExpiration('   ')).toBeUndefined();
+      expect(parseGistExpiration('nope')).toBeUndefined();
+      expect(parseGistExpiration('7days')).toBe('7days');
     });
   });
 });

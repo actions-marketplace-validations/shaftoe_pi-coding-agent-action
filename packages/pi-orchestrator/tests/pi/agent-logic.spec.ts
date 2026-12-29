@@ -58,7 +58,7 @@ function createCoreWithWarningCapture(): { core: any; messages: string[] } {
 
 /** Default agent config used by most tests in this file. */
 const defaultAgentConfig = {
-  model: 'claude-sonnet-4-5',
+  model: 'claude-sonnet-4-6',
   provider: 'anthropic',
   token: 'test-token',
   thinkingLevel: 'off',
@@ -109,7 +109,7 @@ const mockPlatformProvider = createMockProvider();
  */
 function createRealAgent(): InstanceType<typeof Agent> {
   return new Agent(mockCoreAdapter as any, mockPlatformProvider, {
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-4-6',
     provider: 'anthropic',
     token: 'test-token',
     thinkingLevel: 'off',
@@ -121,7 +121,7 @@ describe('Agent', () => {
   describe('constructor', () => {
     test('constructs without error when token is provided', () => {
       const agent = new Agent(mockCoreAdapter as any, mockPlatformProvider, {
-        model: 'claude-sonnet-4-5',
+        model: 'claude-sonnet-4-6',
         provider: 'anthropic',
         token: 'sk-12345',
         thinkingLevel: 'off',
@@ -141,7 +141,7 @@ describe('Agent', () => {
       // API-key setup moved from the constructor to ready() in the
       // ModelRuntime migration, so verify at the ready() level.
       const agent = new Agent(adapter as any, mockPlatformProvider, {
-        model: 'claude-sonnet-4-5',
+        model: 'claude-sonnet-4-6',
         provider: 'anthropic',
         token: '',
         thinkingLevel: 'off',
@@ -155,7 +155,7 @@ describe('Agent', () => {
 
     test('stores model, provider, and thinking level', () => {
       const agent = new Agent(mockCoreAdapter as any, mockPlatformProvider, {
-        model: 'claude-sonnet-4-5',
+        model: 'claude-sonnet-4-6',
         provider: 'anthropic',
         token: 'test-token',
         thinkingLevel: 'medium',
@@ -187,6 +187,62 @@ describe('Agent', () => {
       const agent = createRealAgent();
       const result = await agent.ready();
       expect(result).toBe(agent);
+    });
+
+    test('refreshes the model catalog at startup by default', async () => {
+      const refreshSpy = vi
+        .spyOn(ModelRuntime.prototype, 'refresh')
+        .mockResolvedValue({ aborted: false, errors: new Map() });
+
+      const agent = createRealAgent();
+      await agent.ready();
+
+      expect(refreshSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ providers: ['anthropic'] })
+      );
+      refreshSpy.mockRestore();
+    });
+
+    test('warns and continues when the startup catalog refresh fails', async () => {
+      const refreshSpy = vi.spyOn(ModelRuntime.prototype, 'refresh').mockResolvedValue({
+        aborted: false,
+        errors: new Map([['anthropic', new Error('catalog endpoint unreachable')]]),
+      });
+
+      const { core, messages } = createCoreWithWarningCapture();
+      const agent = new Agent(core as any, mockPlatformProvider, { ...defaultAgentConfig });
+
+      // A failed startup refresh is non-fatal: fall back to the built-in model list.
+      await expect(agent.ready()).resolves.toBe(agent);
+      expect(refreshSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          providers: ['anthropic'],
+          signal: expect.any(AbortSignal),
+        })
+      );
+      expect(messages.some(m => m.includes('Could not refresh the model catalog'))).toBe(true);
+      expect(messages.some(m => m.includes('catalog endpoint unreachable'))).toBe(true);
+      refreshSpy.mockRestore();
+    });
+
+    test('skips the startup catalog refresh when refreshModelCatalog is false', async () => {
+      const refreshSpy = vi
+        .spyOn(ModelRuntime.prototype, 'refresh')
+        .mockResolvedValue({ aborted: false, errors: new Map() });
+
+      const agent = new Agent(mockCoreAdapter as any, mockPlatformProvider, {
+        ...defaultAgentConfig,
+        refreshModelCatalog: false,
+      });
+      await expect(agent.ready()).resolves.toBe(agent);
+
+      // No provider-scoped startup refresh (the SDK's internal allowNetwork:false
+      // catalog load at create() time still happens, but no network refresh).
+      const startupRefresh = refreshSpy.mock.calls.find(
+        c => Array.isArray(c[0]?.providers) && c[0].providers.includes('anthropic')
+      );
+      expect(startupRefresh).toBeUndefined();
+      refreshSpy.mockRestore();
     });
 
     test('subscribes to message_update events', async () => {
@@ -244,42 +300,6 @@ describe('Agent', () => {
         })
       );
       expect(messages.some(m => m.includes('could not be synchronized'))).toBe(true);
-    });
-
-    test('omits the timeout signal when AbortSignal.timeout is unavailable', async () => {
-      rejectWithSyncError();
-      const refreshSpy = vi
-        .spyOn(ModelRuntime.prototype, 'refresh')
-        .mockResolvedValue({ aborted: false, errors: new Map() });
-      restore.push(() => refreshSpy.mockRestore());
-
-      // Simulate a runtime without AbortSignal.timeout (Node < 17.3) so the
-      // feature-detection guard takes the fallback and leaves the signal
-      // unset rather than throwing. Restored in afterEach.
-      const originalTimeout = AbortSignal.timeout;
-      Object.defineProperty(AbortSignal, 'timeout', { value: undefined, configurable: true });
-      restore.push(() =>
-        Object.defineProperty(AbortSignal, 'timeout', {
-          value: originalTimeout,
-          configurable: true,
-          writable: true,
-        })
-      );
-
-      const agent = new Agent(mockCoreAdapter as any, mockPlatformProvider, {
-        ...defaultAgentConfig,
-      });
-
-      // Recovery still succeeds — the refresh simply runs without a bound timeout.
-      await expect(agent.ready()).resolves.toBe(agent);
-      // Find the provider-scoped recovery call (create() also calls refresh with
-      // allowNetwork:false) and confirm it carries no `signal` property — the
-      // guard omitted it entirely because AbortSignal.timeout was unavailable.
-      const recoveryCall = refreshSpy.mock.calls.find(
-        c => c[0]?.providers?.includes('anthropic') && c[0]?.allowNetwork === true
-      );
-      expect(recoveryCall).toBeDefined();
-      expect(recoveryCall![0]).not.toHaveProperty('signal');
     });
 
     test('throws an actionable error naming the provider when recovery fails', async () => {
@@ -499,6 +519,7 @@ describe('Agent', () => {
       const result = await agent.run('Hello');
       expect(result).toEqual({
         result: '',
+        messages: [],
         sessionStats: {
           inputTokens: 100,
           outputTokens: 50,
@@ -507,6 +528,7 @@ describe('Agent', () => {
           version: expect.any(String),
         },
         error: undefined,
+        aborted: false,
       });
     });
 
@@ -526,8 +548,10 @@ describe('Agent', () => {
       const result = await agent.run('Hello');
       expect(result).toEqual({
         result: '',
+        messages: [],
         sessionStats: undefined,
         error: undefined,
+        aborted: false,
       });
     });
 
@@ -546,6 +570,7 @@ describe('Agent', () => {
       const result = await agent.run('Hello');
       expect(result).toEqual({
         result: '',
+        messages: [],
         sessionStats: {
           inputTokens: 0,
           outputTokens: 0,
@@ -554,6 +579,7 @@ describe('Agent', () => {
           version: expect.any(String),
         },
         error: undefined,
+        aborted: false,
       });
     });
 
@@ -572,6 +598,7 @@ describe('Agent', () => {
       const result = await agent.run('Hello');
       expect(result).toEqual({
         result: '',
+        messages: [],
         sessionStats: {
           inputTokens: 100000,
           outputTokens: 50000,
@@ -580,7 +607,166 @@ describe('Agent', () => {
           version: expect.any(String),
         },
         error: undefined,
+        aborted: false,
       });
+    });
+
+    test('collects assistant text messages from message_end events', async () => {
+      const agent = createRealAgent();
+      await agent.ready();
+
+      const assistantMessage = (text: string) => ({
+        role: 'assistant',
+        content: [{ type: 'text', text }],
+        stopReason: 'stop',
+        timestamp: 1,
+      });
+      const textDelta = (text: string) => ({
+        type: 'message_update',
+        assistantMessageEvent: { type: 'text_delta', delta: text },
+      });
+      injectMockSession(
+        agent,
+        buildMockSession({
+          messages: [],
+          preEndEvents: [
+            textDelta('checking the diff'),
+            { type: 'message_end', message: assistantMessage('checking the diff') },
+            textDelta('running tests'),
+            { type: 'message_end', message: assistantMessage('running tests') },
+            textDelta('## All green'),
+            { type: 'message_end', message: assistantMessage('## All green') },
+          ],
+        })
+      );
+
+      const result = await agent.run('Hello');
+      expect(result.messages).toEqual(['checking the diff', 'running tests', '## All green']);
+      // result remains the raw concatenation of all text deltas.
+      expect(result.result).toBe('checking the diffrunning tests## All green');
+    });
+
+    test('drops blank and thinking-only assistant messages from messages', async () => {
+      const agent = createRealAgent();
+      await agent.ready();
+
+      injectMockSession(
+        agent,
+        buildMockSession({
+          messages: [],
+          preEndEvents: [
+            {
+              type: 'message_end',
+              message: {
+                role: 'assistant',
+                content: [{ type: 'thinking', text: 'hmm' }],
+                stopReason: 'stop',
+                timestamp: 1,
+              },
+            },
+            {
+              type: 'message_end',
+              message: {
+                role: 'assistant',
+                content: [{ type: 'text', text: '   \n  ' }],
+                stopReason: 'stop',
+                timestamp: 2,
+              },
+            },
+            {
+              type: 'message_end',
+              message: {
+                role: 'assistant',
+                content: [
+                  { type: 'thinking', text: 'hmm' },
+                  { type: 'text', text: 'final' },
+                ],
+                stopReason: 'stop',
+                timestamp: 3,
+              },
+            },
+          ],
+        })
+      );
+
+      const result = await agent.run('Hello');
+      expect(result.messages).toEqual(['final']);
+    });
+
+    test('drops failed auto-retry attempts (stopReason error) from messages', async () => {
+      const agent = createRealAgent();
+      await agent.ready();
+
+      injectMockSession(
+        agent,
+        buildMockSession({
+          messages: [],
+          preEndEvents: [
+            {
+              type: 'message_end',
+              message: {
+                role: 'assistant',
+                content: [{ type: 'text', text: 'let me check the' }],
+                stopReason: 'error',
+                errorMessage: 'rate limited',
+                timestamp: 1,
+              },
+            },
+            {
+              type: 'message_end',
+              message: {
+                role: 'assistant',
+                content: [{ type: 'text', text: 'final answer' }],
+                stopReason: 'stop',
+                timestamp: 2,
+              },
+            },
+          ],
+        })
+      );
+
+      const result = await agent.run('Hello');
+      expect(result.messages).toEqual(['final answer']);
+    });
+
+    test('ignores non-assistant message_end events', async () => {
+      const agent = createRealAgent();
+      await agent.ready();
+
+      injectMockSession(
+        agent,
+        buildMockSession({
+          messages: [],
+          preEndEvents: [
+            {
+              type: 'message_end',
+              message: { role: 'user', content: 'Hello', timestamp: 0 },
+            },
+            {
+              type: 'message_end',
+              message: {
+                role: 'assistant',
+                content: [{ type: 'text', text: 'final' }],
+                stopReason: 'stop',
+                timestamp: 1,
+              },
+            },
+          ],
+        })
+      );
+
+      const result = await agent.run('Hello');
+      expect(result.messages).toEqual(['final']);
+    });
+
+    test('returns an empty messages array when no message_end events fire', async () => {
+      const agent = createRealAgent();
+      await agent.ready();
+
+      injectMockSession(agent, buildMockSession({ messages: [] }));
+
+      const result = await agent.run('Hello');
+      expect(result.messages).toEqual([]);
     });
 
     test('exposes session stats via getSessionStats()', async () => {
@@ -672,6 +858,36 @@ describe('Agent', () => {
 
       await agent.run('Hello');
       expect(onComplete).toHaveBeenCalledTimes(1);
+    });
+
+    test('run() surfaces the aborted flag from agent_settled', async () => {
+      const agent = createRealAgent();
+      await agent.ready();
+
+      let listener: ((event: { type: string; [key: string]: unknown }) => void) | undefined;
+      injectMockSession(agent, {
+        ...buildMockSession({ messages: [] }),
+        prompt: async () => {
+          listener?.({ type: 'agent_settled', aborted: true });
+        },
+        subscribe: (cb: (event: { type: string; [key: string]: unknown }) => void) => {
+          listener = cb;
+        },
+      });
+
+      const result = await agent.run('Hello');
+      expect(result.aborted).toBe(true);
+      expect(result.error).toBeUndefined();
+    });
+
+    test('run() defaults aborted to false for a normal settled run', async () => {
+      const agent = createRealAgent();
+      await agent.ready();
+
+      injectMockSession(agent, buildMockSession({ messages: [] }));
+
+      const result = await agent.run('Hello');
+      expect(result.aborted).toBe(false);
     });
 
     test('onPromptComplete is NOT called for individual agent_end events', async () => {
@@ -973,7 +1189,7 @@ describe('Agent', () => {
   describe('loadedTools validation', () => {
     test('throws error when loadedTools contains unknown tool names', async () => {
       const agent = new Agent(mockCoreAdapter as any, mockPlatformProvider, {
-        model: 'claude-sonnet-4-5',
+        model: 'claude-sonnet-4-6',
         provider: 'anthropic',
         token: 'test-token',
         thinkingLevel: 'off',
@@ -988,7 +1204,7 @@ describe('Agent', () => {
 
     test('error message lists available tools for discoverability', async () => {
       const agent = new Agent(mockCoreAdapter as any, mockPlatformProvider, {
-        model: 'claude-sonnet-4-5',
+        model: 'claude-sonnet-4-6',
         provider: 'anthropic',
         token: 'test-token',
         thinkingLevel: 'off',
@@ -1019,7 +1235,7 @@ describe('Agent', () => {
 
     test('succeeds without validation when loadedTools is undefined', async () => {
       const agent = new Agent(mockCoreAdapter as any, mockPlatformProvider, {
-        model: 'claude-sonnet-4-5',
+        model: 'claude-sonnet-4-6',
         provider: 'anthropic',
         token: 'test-token',
         thinkingLevel: 'off',
@@ -1032,13 +1248,124 @@ describe('Agent', () => {
     });
   });
 
+  describe('orchestration tools (codemode / tool_search)', () => {
+    test('codemode and tool_search are inactive by default', async () => {
+      const agent = createRealAgent();
+      await agent.ready();
+
+      const active: string[] = (agent as any).session.getActiveToolNames();
+      expect(active).not.toContain('codemode');
+      expect(active).not.toContain('tool_search');
+    });
+
+    test('activates codemode and tool_search when enabled', async () => {
+      const agent = new Agent(mockCoreAdapter as any, mockPlatformProvider, {
+        ...defaultAgentConfig,
+        enableCodemode: true,
+        enableToolSearch: true,
+      });
+      await agent.ready();
+
+      const active: string[] = (agent as any).session.getActiveToolNames();
+      expect(active).toContain('codemode');
+      expect(active).toContain('tool_search');
+    });
+
+    test('activates codemode alone when only it is enabled', async () => {
+      const agent = new Agent(mockCoreAdapter as any, mockPlatformProvider, {
+        ...defaultAgentConfig,
+        enableCodemode: true,
+      });
+      await agent.ready();
+
+      const active: string[] = (agent as any).session.getActiveToolNames();
+      expect(active).toContain('codemode');
+      expect(active).not.toContain('tool_search');
+    });
+
+    test('keeps the loaded_tools allowlist authoritative over enableCodemode', async () => {
+      const agent = new Agent(mockCoreAdapter as any, mockPlatformProvider, {
+        ...defaultAgentConfig,
+        // The codemode extension is loaded (factory registered), but the
+        // allowlist must prevent naming it into the active set.
+        loadedTools: ['get_ci_status'],
+        enableCodemode: true,
+      });
+      await agent.ready();
+
+      const active: string[] = (agent as any).session.getActiveToolNames();
+      expect(active).toContain('get_ci_status');
+      expect(active).not.toContain('codemode');
+    });
+  });
+
+  describe('extension binding', () => {
+    test('binds MCP servers from config without blocking on an unreachable server', async () => {
+      // A codemode-exposure server connects in the background, so `ready()`
+      // must resolve even though the endpoint is dead. This exercises the
+      // MCP extension's session_start → loadConfig path.
+      const agent = new Agent(mockCoreAdapter as any, mockPlatformProvider, {
+        ...defaultAgentConfig,
+        mcpServers: { docs: { url: 'http://127.0.0.1:1/mcp' } },
+      });
+
+      await expect(agent.ready()).resolves.toBe(agent);
+    });
+
+    test('reports extension handler errors through the bindExtensions onError hook', async () => {
+      const errorMessages: string[] = [];
+      const core = {
+        ...mockCoreAdapter,
+        // Throw only on the logging extension's session_start line so earlier
+        // ready() debug calls are unaffected.
+        debug: vi.fn((message: string) => {
+          if (message.includes('[session]')) {
+            throw new Error('logger exploded');
+          }
+        }),
+        error: vi.fn((message: string) => {
+          errorMessages.push(message);
+        }),
+      };
+
+      const agent = new Agent(core as any, mockPlatformProvider, { ...defaultAgentConfig });
+      await agent.ready();
+
+      expect(
+        errorMessages.some(m => m.includes('[extension]') && m.includes('logger exploded'))
+      ).toBe(true);
+    });
+
+    test('bindExtensions fires session_start for loaded extensions', async () => {
+      // The logging extension logs on `session_start`; without
+      // `session.bindExtensions()` that event never fires. This pins the
+      // behavior change so a regression (dropping the bind call) is caught.
+      const debugMessages: string[] = [];
+      const core = {
+        ...mockCoreAdapter,
+        debug: vi.fn((message: string) => {
+          debugMessages.push(message);
+        }),
+      };
+
+      const agent = new Agent(core as any, mockPlatformProvider, { ...defaultAgentConfig });
+      await agent.ready();
+
+      expect(debugMessages.some(message => message.includes('session started'))).toBe(true);
+    });
+  });
+
   describe('thinking level clamping', () => {
-    // claude-sonnet-4-5 supports off–high but NOT xhigh.
+    // claude-haiku-4-5 is a reasoning model that supports off–high but NOT
+    // xhigh/max (no thinkingLevelMap entries), so requesting xhigh clamps to
+    // high. claude-sonnet-4-6 can't be used here: it maps `max`, so xhigh
+    // would clamp to max instead.
     test('clamps unsupported xhigh to high and warns', async () => {
       const { core: testCore, messages: warnings } = createCoreWithWarningCapture();
 
       const agent = new Agent(testCore as any, mockPlatformProvider, {
         ...defaultAgentConfig,
+        model: 'claude-haiku-4-5',
         thinkingLevel: 'xhigh',
       });
 
@@ -1051,7 +1378,7 @@ describe('Agent', () => {
       const warning = warnings.find(m => m.startsWith('[thinking]'));
       expect(warning).toBeDefined();
       expect(warning).toContain('xhigh');
-      expect(warning).toContain('claude-sonnet-4-5');
+      expect(warning).toContain('claude-haiku-4-5');
       expect(warning).toContain('high');
       // The supported-levels list should exclude xhigh.
       expect(warning).toContain('off, minimal, low, medium, high');
@@ -1193,6 +1520,31 @@ describe('Agent', () => {
       await agent.ready();
 
       expect(infoMessages).not.toContain('[auto-compaction] enabled');
+    });
+  });
+
+  describe('cacheWarming', () => {
+    test('applies cache-warming mode when config.cacheWarming is set', async () => {
+      const { core: testCore, messages: infoMessages } = createCoreWithInfoCapture();
+
+      const agent = new Agent(testCore as any, mockPlatformProvider, {
+        ...defaultAgentConfig,
+        cacheWarming: 'idle',
+      });
+
+      await agent.ready();
+
+      expect(infoMessages).toContain('[cache-warming] mode set to "idle"');
+    });
+
+    test('does not set cache-warming mode when config.cacheWarming is undefined', async () => {
+      const { core: testCore, messages: infoMessages } = createCoreWithInfoCapture();
+
+      const agent = new Agent(testCore as any, mockPlatformProvider, defaultAgentConfig);
+
+      await agent.ready();
+
+      expect(infoMessages.some(msg => msg.includes('[cache-warming]'))).toBe(false);
     });
   });
 
